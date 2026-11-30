@@ -1,7 +1,7 @@
 -- Shared, Lua 5.1 compatible zone geometry and validation.
 local P=PanMetroPower
 P.ZoneLimit=32
-P.ZoneSettings={"source_min","source_max","floor_voltage","resistance","current_limit"}
+P.ZoneSettings={"source_min","source_max","floor_voltage","resistance","current_limit","rail_ohm_km","rail_feed_end"}
 local axes={"x","y","z"}
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function keys(value,allowed)
@@ -110,13 +110,17 @@ function P.ValidatePowerZone(input)
     local config,err=P.ValidateConfig(settings,P.Defaults)
     if not config then return nil,err end
     local own={}
-    for _,key in ipairs(P.ZoneSettings) do own[key]=config[key] end
+    for _,key in ipairs(P.ZoneSettings) do
+        if key~="rail_ohm_km" and key~="rail_feed_end" then own[key]=config[key] end
+    end
     local track
     if input.track~=nil then
         local err
         if not P.ValidateTrackZone then return nil,"Путевые участки не поддерживаются этой версией." end
         track,err=P.ValidateTrackZone(input.track)
         if not track then return nil,err end
+        if config.rail_ohm_km>0 then own.rail_ohm_km=config.rail_ohm_km end
+        if config.rail_feed_end==1 then own.rail_feed_end=1 end
     end
     local extra
     if input.extra_tracks~=nil then

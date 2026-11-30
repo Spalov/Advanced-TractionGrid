@@ -1,5 +1,6 @@
 if not SERVER then return end
 local P = PanMetroPower
+local E = P.Physics
 if not P.TrainLoad then include("pan_metropower/sv_trains.lua") end
 if P.Release then P.Release("Перезагрузка аддона") end
 local HOOK = "Metrostroi_ElectricConsumptionThink"
@@ -82,7 +83,11 @@ local function decodeConfig(raw)
 end
 
 function P.SaveConfig(config, revision)
-    local raw = util.TableToJSON({format = 1, revision = revision, config = config}, true)
+    local persisted = {}
+    for key,value in pairs(config) do
+        if key~="rail_ohm_km" and key~="rail_feed_end" then persisted[key]=value end
+    end
+    local raw = util.TableToJSON({format = 1, revision = revision, config = persisted}, true)
     if not raw or #raw>32768 then return false,"Настройки превышают допустимый размер" end
     local old = file.Read(P.ConfigPath, "DATA")
     local valid=decodeConfig(old)
@@ -166,7 +171,9 @@ local function register(ent)
         P.Bogeys[ent] = true
         if P.Active then P.OwnBogey(ent) end
     end
-    if string.sub(class, 1, 12) == "gmod_subway_" then P.Trains[ent] = true end
+    if string.sub(class, 1, 12) == "gmod_subway_" and not class:find("^gmod_subway_rearsection") then
+        P.Trains[ent] = true
+    end
 end
 hook.Add("OnEntityCreated", "PMP_EntityCache", function(ent) timer.Simple(0, function() if P.Generation==generation then register(ent) end end) end)
 hook.Add("EntityRemoved", "PMP_EntityRemoved", function(ent)
@@ -176,7 +183,7 @@ end)
 -- Include only electrically connected pickups. Cable connectors draw from the
 -- global supply in the installed Metrostroi implementation.
 function P.PickupSections(train)
-    local ids, seen = {}, {}
+    local ids, seen, pickups = {}, {}, {}
     local requireRail = P.RequireRail
     if requireRail==nil then
         local cv=GetConVar("metrostroi_train_requirethirdrail")
@@ -184,23 +191,29 @@ function P.PickupSections(train)
     end
     local observable=false
     local front,rear
-    local function add(feeder,ent)
-        local state = P.ResolvePowerSection and P.ResolvePowerSection(ent,feeder) or P.EnsureSection(feeder)
+    local function add(feeder,ent,cable)
+        local state,branch,metres
+        if P.ResolvePowerSection then state,branch,metres = P.ResolvePowerSection(ent,feeder)
+        else state = P.EnsureSection(feeder) end
         if not seen[state.id] then ids[#ids + 1], seen[state.id] = state.id, true end
+        pickups[#pickups + 1] = {id = state.id, bogey = ent, feeder = feeder,
+            branch = not cable and branch or nil, metres = metres, cable = cable}
         return state.id
     end
-    for index, key in ipairs({"FrontBogey", "RearBogey"}) do
+    for index, key in ipairs(P.TrainPickupKeys(train)) do
         local bogey = train[key]
         if IsValid(bogey) then
             observable=observable or type(bogey.ContactStates)=="table" or type(bogey.Connectors)=="table"
             local rail, cableSection
             for i = 1, 2 do
                 local contact=type(bogey.ContactStates)=="table" and bogey.ContactStates[i]
-                if contact==true or finite(contact)>0 then
-                    rail=add(bogey.Feeder,bogey)
-                elseif type(bogey.Connectors)=="table" and IsValid(bogey.Connectors[i]) then
+                local disabled=bogey.DisableContacts or bogey.DisableContactsManual
+                    or type(bogey.ContactDisables)=="table" and bogey.ContactDisables[i]
+                if not disabled and (contact==true or finite(contact)>0) then
+                    if not rail then rail=add(bogey.Feeder,bogey) end
+                elseif not cableSection and type(bogey.Connectors)=="table" and IsValid(bogey.Connectors[i]) then
                     local cable = bogey.Connectors[i]
-                    if cable.Power and cable.Coupled == bogey then cableSection=add(nil,bogey) end
+                    if cable.Power and cable.Coupled == bogey then cableSection=add(nil,bogey,true) end
                 end
             end
             if index==1 then front=rail or cableSection else rear=rail or cableSection end
@@ -210,10 +223,10 @@ function P.PickupSections(train)
     -- an explicitly zero collector voltage ALWAYS suppress this estimate.
     local collector=type(train.TR)=="table" and train.TR.Main750V or nil
     local estimated=false
-    if #ids==0 and not observable and P.Config.generic_enabled and (not requireRail or type(collector)~="number" or collector>0) then
+    if #ids==0 and not observable and P.Config.generic_enabled and (not requireRail or finite(collector)>0) then
         add(nil); estimated=true
     end
-    return ids,estimated,front,rear
+    return ids,estimated,front,rear,pickups
 end
 
 local function retireUnusedSections(now, releasing)
@@ -355,11 +368,6 @@ local function updateGrid()
     local railCvar=GetConVar("metrostroi_train_requirethirdrail")
     P.RequireRail=not railCvar or railCvar:GetBool()
     local loads,connected={},{}
-    local function addLoad(id,draw,regen)
-        local load=loads[id]
-        if not load then load={draw=0,regen=0}; loads[id]=load end
-        load.draw,load.regen=load.draw+draw,load.regen+regen
-    end
     P.EnsureSection(nil)
     -- Discovery runs only once per second; pickups register changed feeders
     -- immediately, so this cache never delays a crossing between sections.
@@ -376,38 +384,60 @@ local function updateGrid()
     end
     for bogey in pairs(P.Bogeys) do
         if IsValid(bogey) then
-            local state=P.ResolvePowerSection and P.ResolvePowerSection(bogey,bogey.Feeder) or P.EnsureSection(bogey.Feeder)
+            local state,branch,metres
+            if P.ResolvePowerSection then state,branch,metres=P.ResolvePowerSection(bogey,bogey.Feeder)
+            else state=P.EnsureSection(bogey.Feeder) end
             state.lastUsed=now
-            addLoad(state.id,clamp(bogey.DropByPeople,0,100000),0)
+            local touch=clamp(bogey.DropByPeople,0,100000)
+            if touch>0 then E.AddLoad(loads,state,touch,0,branch,metres) end
         else P.Bogeys[bogey]=nil end
     end
     local trainCount,estimatedCount=0,0
     for train in pairs(P.Trains) do
         if not IsValid(train) then P.Trains[train],P.RowsByTrain[train],P.TrainCache[train]=nil,nil,nil
-        else
+        elseif train.Electric or train.TR or IsValid(train.FrontBogey) or IsValid(train.RearBogey)
+            or IsValid(train.MiddleBogey) then
             trainCount=trainCount+1
             -- Isolate malformed third-party entities from the grid controller.
             local ok,err=pcall(function()
-                local contacts,estimatedContact,front,rear=P.PickupSections(train)
+                local contacts,estimatedContact,front,rear,pickups=P.PickupSections(train)
                 for _,id in ipairs(contacts) do connected[id]=true end
-                local ids=P.AvailableSections(contacts,now)
-                if P.ManualOff or P.ExternalOff or P.DispatchHold then ids={} end
-                local voltage=0
-                for _,id in ipairs(ids) do
-                    P.Sections[id].lastUsed=now
-                    voltage=math.max(voltage,P.Sections[id].voltage)
+                local live,buses={},{}
+                local highest=0
+                if not (P.ManualOff or P.ExternalOff or P.DispatchHold) then
+                    for _,pickup in ipairs(pickups) do
+                        local id=pickup.id
+                        if pickup.branch or not buses[id] then
+                            pickup.voltage=P.SectionSupplyVoltage(P.Sections[id],pickup.feeder,pickup.branch,pickup.metres,now)
+                            if pickup.voltage>0 then
+                                live[#live+1]=pickup
+                                if not pickup.branch then buses[id]=true end
+                                highest=math.max(highest,pickup.voltage)
+                            end
+                        end
+                    end
                 end
+                local voltage=highest
                 local collector=type(train.TR)=="table" and train.TR.Main750V
                 if type(collector)=="number" then voltage=math.min(voltage,clamp(collector,0,2000)) end
                 local balance=P.TrainLoad(train,voltage,now)
-                for _,id in ipairs(ids) do addLoad(id,balance.draw/#ids,balance.regen/#ids) end
-                if balance.model~="native" then estimatedCount=estimatedCount+1 end
-                P.RowsByTrain[train]={id=train:EntIndex(),class=train:GetClass(),voltage=voltage,
-                    current=balance.current,traction=balance.traction,aux=balance.aux,compressor=balance.compressor,
-                    regen=balance.regen*P.Config.regen_efficiency,feeders=table.concat(ids,", "),
+                if balance.quality~="native_total" then estimatedCount=estimatedCount+1 end
+                local row={id=train:EntIndex(),class=train:GetClass(),voltage=voltage,
+                    current=0,traction=balance.traction,aux=balance.aux,compressor=balance.compressor,
+                    regen=0,regen_offered=balance.regen,line_kw=0,line_voltage=0,share=0,feeders=table.concat(contacts,", "),
                     compatible=balance.model=="native",model=balance.model,adapter=balance.adapter,
                     mode=balance.mode,mk=balance.mk,estimated_contact=estimatedContact,
                     quality=balance.quality,adapter_status=balance.adapter_status,contacts=contacts,pickupFront=front,pickupRear=rear}
+                E.Distribute(live,highest)
+                for _,pickup in ipairs(live) do
+                    if pickup.weight>0 then
+                        local state=P.Sections[pickup.id]
+                        state.lastUsed=now
+                        E.AddLoad(loads,state,balance.draw*pickup.weight,balance.regen*pickup.weight,
+                            pickup.branch,pickup.metres,row,pickup.weight)
+                    end
+                end
+                P.RowsByTrain[train]=row
             end)
             if not ok then
                 local previous=P.RowsByTrain[train]
@@ -416,14 +446,15 @@ local function updateGrid()
                     errorUntil=report and now+30 or previous.errorUntil}
                 if report then P.Log("Не удалось прочитать вагон: "..tostring(err)) end
             end
-        end
+        else P.RowsByTrain[train]=nil end
     end
     P.TrainCount,P.EstimatedCount=trainCount,estimatedCount
     retireUnusedSections(now,false)
     local watts, totalCurrent = 0, 0
     local retired=P.RetiredTotals
     local totals={voltage=0,source=0,current=0,draw=0,regen=0,sections=0,active_sections=0,
-        trips=retired.trips,kwh_draw=retired.kwh_draw,kwh_regen=retired.kwh_regen,overloaded=0}
+        trips=retired.trips,kwh_draw=retired.kwh_draw,kwh_regen=retired.kwh_regen,overloaded=0,
+        kw_draw=0,kw_regen=0,kw_unaccepted=0,kw_loss=0,rail_limited=0}
     Metrostroi.Voltages, Metrostroi.Currents = Metrostroi.Voltages or {}, Metrostroi.Currents or {}
     local dispatchSupply = P.DispatchStepSupply and P.DispatchStepSupply(loads, dt, now, connected)
     local sourceWatts = dispatchSupply and {}
@@ -433,9 +464,18 @@ local function updateGrid()
         local managed = dispatchSupply and dispatchSupply[state.id]
         local off = P.ManualOff or P.ExternalOff or P.DispatchHold or state.bridgeOff or state.zoneOff or externallyTripped or managed and managed.off
         if off then state.event = {kind = "blackout", untilTime = now + 1} end
-        local _, transition = P.Step(state, state.zoneConfig or state.bridgeConfig or P.Config, dt, now,
-            loads[state.id] or {draw=0,regen=0}, math.random, managed and not managed.off and managed or nil)
+        local config = state.zoneConfig or state.bridgeConfig or P.Config
+        local load = loads[state.id]
+        local supply = managed or {regen = load and E.AcceptRegen(load.draw,load.regen,config.regen_efficiency) or 0}
+        supply.distributed = true
+        local _, transition = P.Step(state, config, dt, now, load or 0, math.random, supply)
         if off then state.event = savedEvent end
+        E.Deliver(state,config,load,dt,state.source)
+        totals.kw_draw=totals.kw_draw+state.drawWatts/1000
+        totals.kw_regen=totals.kw_regen+state.regenWatts/1000
+        totals.kw_unaccepted=totals.kw_unaccepted+math.max(0,state.offeredWatts-state.regenWatts)/1000
+        totals.kw_loss=totals.kw_loss+(state.railLoss+state.feederLoss)/1000
+        if state.railLimited then totals.rail_limited=totals.rail_limited+1 end
         state.dispatchOffered = managed and managed.offered or nil
         if transition then
             local message = state.label .. ": " .. (transition == "trip" and "защита отключила питание" or "автоматическое повторное включение")
@@ -466,14 +506,23 @@ local function updateGrid()
         totalCurrent = totalCurrent + state.current
         if managed and managed.source then
             local source = managed.source
-            sourceWatts[source] = (sourceWatts[source] or 0) + managed.voltage * state.current
+            sourceWatts[source] = (sourceWatts[source] or 0) + state.inputWatts
         else
-            watts = watts + math.max(0, state.voltage * state.current)
+            watts = watts + math.max(0, state.inputWatts)
         end
     end
     if sourceWatts then
         for _, value in pairs(sourceWatts) do watts = watts + math.max(0, value) end
     end
+    for _,row in pairs(P.RowsByTrain) do
+        if row.share then
+            row.traction,row.aux,row.compressor=row.traction*row.share,row.aux*row.share,row.compressor*row.share
+            row.regen_offered=row.regen_offered*row.share
+            if row.share==0 then row.voltage,row.mode,row.mk=0,"off","off" end
+            row.share=nil
+        end
+    end
+    totals.kw_input=watts/1000
     totals.current=totalCurrent
     totals.voltage=totals.voltage/math.max(1,totals.sections)
     totals.source=totals.source/math.max(1,totals.sections)
@@ -483,7 +532,7 @@ local function updateGrid()
     if P.DispatchSample then P.DispatchSample(now) end
     Metrostroi.Current = totalCurrent
     Metrostroi.TotalRateWatts = watts
-    Metrostroi.TotalkWh = math.max(0, finite(Metrostroi.TotalkWh)) + watts * dt / 3600000
+    Metrostroi.TotalkWh = math.max(0, finite(Metrostroi.TotalkWh)) + E.EnergyKWh(watts,dt)
     P.Reason = P.DispatchHold or P.ExternalOff and "Внешний рубильник: metrostroi_voltage = 0" or
         (P.ManualOff and "Отключено рубильником ATG" or "Управление питанием активно")
 end

@@ -183,18 +183,27 @@ end
 
 -- Pickups read ATG's state, rather than shared values that another addon may
 -- have overwritten between model ticks. Real isolators still act immediately.
-function P.SupplyVoltage(feeder,ent)
+function P.SupplyVoltage(feeder,ent,cable)
     if not P.Active or not Metrostroi or not P.Sections then return 0 end
     local master = GetConVar("metrostroi_voltage")
     if P.ManualOff or P.DispatchHold or master and master:GetFloat() <= 0 then return 0 end
     local now = CurTime()
-    local state = P.ResolvePowerSection and P.ResolvePowerSection(ent,feeder) or P.EnsureSection(feeder)
     if P.DispatchIsolationIssue and P.DispatchIsolationIssue(now) then return 0 end
+    local state,branch,metres
+    if P.ResolvePowerSection then state,branch,metres = P.ResolvePowerSection(ent,feeder)
+    else state = P.EnsureSection(feeder) end
+    return P.SectionSupplyVoltage(state,feeder,not cable and branch or nil,metres,now)
+end
+
+function P.SectionSupplyVoltage(state,feeder,branch,metres,now)
     if state.zoneOff or not state.zone and P.FeederIsOff(feeder) then return 0 end
     if state.zone and P.DispatchSupplyUnavailable and P.DispatchSupplyUnavailable(state.zone, now) then return 0 end
     if state.event and state.event.kind == "blackout" and state.event.untilTime > now then return 0 end
     if P.Config.protection and state.tripped_until > now then return 0 end
-    if state.zone then return math.max(0,math.min(P.Finite(state.voltage),state.zoneConfig.source_max)) end
+    if state.zone then
+        local voltage=P.Physics and P.Physics.VoltageAt(state,branch,metres) or state.voltage
+        return math.max(0,math.min(P.Finite(voltage),state.zoneConfig.source_max))
+    end
     local deadline = feeder == nil and Metrostroi.VoltageRestoreTimer or
         Metrostroi.VoltageRestoreTimers and Metrostroi.VoltageRestoreTimers[feeder]
     if validNumber(deadline, now + 0.000001, now + 86400) then return 0 end

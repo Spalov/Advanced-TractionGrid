@@ -159,7 +159,7 @@ end
 
 local function attachSupply(pack)
     local supply=P.DispatchPortableSupply and P.DispatchPortableSupply()
-    if supply then pack.supply=supply;pack.requires_api=3 end
+    if supply then pack.supply=supply;pack.requires_api=math.max(pack.requires_api,3) end
 end
 local function origin(pack,digest,edited)
     return {id=pack.id,title=pack.title,author=pack.author,version=pack.version,hash=digest,edited=edited}

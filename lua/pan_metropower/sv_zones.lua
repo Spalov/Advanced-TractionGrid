@@ -6,14 +6,16 @@ local function integer(n) return type(n)=="number" and n==n and n%1==0 and n>=1 
 local function decode(raw)
     if type(raw)~="string" or #raw>MAX_RAW then return end
     local ok,data=pcall(util.JSONToTable,raw,false,true)
-    if not ok or type(data)~="table" or (data.format~=1 and data.format~=2 and data.format~=3 and data.format~=4) or data.map~=P.Map or not integer(data.revision) or not integer(data.next_id) then return end
+    if not ok or type(data)~="table" or (data.format~=1 and data.format~=2 and data.format~=3 and data.format~=4 and data.format~=5) or data.map~=P.Map or not integer(data.revision) or not integer(data.next_id) then return end
     local origin
     if data.origin~=nil then
         if data.format<2 or not P.ValidateLayoutOrigin then return end
         origin=P.ValidateLayoutOrigin(data.origin);if not origin then return end
     end
     local zones=P.ValidatePowerZones(data.zones)
-    if not zones or (data.format<4 and P.TrackZoneNeedsAPI and P.TrackZoneNeedsAPI(zones)>2) then return end
+    if not zones then return end
+    local api=P.TrackZoneNeedsAPI(zones)
+    if (data.format<4 and api>2) or (data.format<5 and api>3) then return end
     for _,zone in ipairs(zones) do if zone.id>=data.next_id then return end end
     return {format=data.format,map=P.Map,revision=data.revision,next_id=data.next_id,zones=zones,origin=origin}
 end
@@ -127,8 +129,8 @@ function P.PowerZoneAt(pos)
         end
     end
     if #tracks>0 and P.PowerTrackZoneAt then
-        local track=P.PowerTrackZoneAt(pos,tracks)
-        if track and (not found or track.id<found.id) then found=track end
+        local track,branch,x=P.PowerTrackZoneAt(pos,tracks)
+        if track and (not found or track.id<found.id) then return track,branch,x end
     end
     return found
 end
@@ -143,16 +145,17 @@ function P.PowerZoneForEntity(ent)
     local sameGeometry=record and record.geometry==P.PowerTrackGeometryRevision
     if sameGeometry and record.x==pos.x and record.y==pos.y and record.z==pos.z and record.expires>CurTime()
         and (not record.zone or not record.zone.track or P.TrackZoneUsable and P.TrackZoneUsable(record.zone))
-        and record.geometry==P.PowerTrackGeometryRevision then return record.zone end
+        and record.geometry==P.PowerTrackGeometryRevision then return record.zone,record.branch,record.trackX end
     local zone=sameGeometry and record.zone
+    local branch,x
     -- Reuse the owner while moving inside its strict interior. Faces use the
     -- common deterministic lookup, including touching neighbouring zones.
     if not (zone and not zone.track and pos.x>zone.min.x and pos.x<zone.max.x and pos.y>zone.min.y and pos.y<zone.max.y
-        and pos.z>zone.min.z and pos.z<zone.max.z) then zone=P.PowerZoneAt(pos) end
+        and pos.z>zone.min.z and pos.z<zone.max.z) then zone,branch,x=P.PowerZoneAt(pos) end
     record=record or {};record.x,record.y,record.z,record.zone=pos.x,pos.y,pos.z,zone;record.expires=CurTime()+1
-    record.geometry=P.PowerTrackGeometryRevision
+    record.geometry,record.branch,record.trackX=P.PowerTrackGeometryRevision,branch,x
     entityZones[ent]=record
-    return zone
+    return zone,branch,x
 end
 function P.EnsureZoneSection(zone)
     local id="zone:"..zone.id
@@ -161,6 +164,8 @@ function P.EnsureZoneSection(zone)
     if not record or record.base~=P.Config or record.zone~=zone then
         local config=P.ValidateConfig(zone.settings,P.Config)
         if not config then config=P.ValidateConfig(zone.settings,P.Defaults) end
+        config.rail_ohm_km=zone.settings.rail_ohm_km or 0
+        config.rail_feed_end=zone.settings.rail_feed_end or 0
         record={base=P.Config,zone=zone,config=assert(config)};configs[zone.id]=record
     end
     if not state then
@@ -172,9 +177,12 @@ function P.EnsureZoneSection(zone)
     return state
 end
 function P.ResolvePowerSection(ent,feeder)
-    local zone=P.PowerZoneForEntity(ent)
-    if zone then return P.EnsureZoneSection(zone) end
-    return P.EnsureSection(feeder)
+    local zone,branch,x=P.PowerZoneForEntity(ent)
+    if not zone then return P.EnsureSection(feeder) end
+    local state=P.EnsureZoneSection(zone)
+    if not branch or state.zoneConfig.rail_ohm_km==0 then return state end
+    local track=P.TrackPart(zone,branch)
+    return state,branch,state.zoneConfig.rail_feed_end==1 and (track.to-x) or (x-track.from)
 end
 function P.SyncZoneSections()
     local live={}

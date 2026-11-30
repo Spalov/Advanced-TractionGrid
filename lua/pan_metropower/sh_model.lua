@@ -2,9 +2,9 @@
 -- Lua 5.1 compatible. This file deliberately has no dependency on Garry's Mod.
 PanMetroPower = PanMetroPower or {}
 local P = PanMetroPower
-P.Version = "1.7.1"
+P.Version = "1.8.0"
 P.Title = "ATG (Advanced TractionGrid)"
-P.ReleaseKind = "fix"
+P.ReleaseKind = "feature"
 P.ReleaseKinds = {
     {id="critical",name="Критическое обновление",colorName="Красный",rgb={248,92,100}},
     {id="fix",name="Багфикс",colorName="Оранжевый",rgb={255,146,51}},
@@ -52,9 +52,14 @@ P.TrainTypes = {
     ej={traction_current=580,max_current=1700,aux_scale=0.8,mk_start=75,mk_run=20},
     ["540"]={traction_current=720,max_current=2100,aux_scale=1.1},
     ["760"]={traction_current=900,max_current=2400,aux_scale=1.5,mk_start=55,mk_run=16,regen_capable=true,regen_current=700},
-    ["761"]={traction_current=900,max_current=2400,aux_scale=1.5,mk_start=55,mk_run=16,has_compressor=true,regen_capable=true,regen_current=700}
+    ["761"]={traction_current=900,max_current=2400,aux_scale=1.5,mk_start=55,mk_run=16,has_compressor=true,regen_capable=true,regen_current=700},
+    ["720"]={traction_current=800,max_current=2400},
+    ["722"]={traction_current=900,max_current=2600},
+    ["740"]={traction_current=1000,max_current=3200},
+    ["765"]={traction_current=1000,max_current=2800},
+    ["775"]={traction_current=1000,max_current=2800}
 }
-P.TrainTypeOrder = {"generic","717","ej","540","760","761"}
+P.TrainTypeOrder = {"generic","717","ej","540","720","722","740","760","761","765","775"}
 local groups = {
     enabled="Основное", source_min="Источник", source_max="Источник", fluctuation_min="Источник",
     fluctuation_max="Источник", slew_rate="Источник", ripple="Источник", resistance="Сеть и защита",
@@ -64,7 +69,9 @@ local groups = {
 }
 for _, item in ipairs(P.Schema) do item.category=groups[item.key] end
 local extras = {
-    {key="compressor_enabled",label="Учитывать мотор-компрессоры",kind="boolean",default=true,category="Потребители",help="Отдельная нагрузка МК: выключен, пуск, работа. Пусковой ток плавно снижается."},
+    {key="rail_ohm_km",label="Сопротивление пути, Ом/км",kind="number",min=0,max=0.2,default=0,decimals=3,zoneOnly=true,help="Суммарное сопротивление контактного и обратного рельса на километр. Действует на отрезках, привязанных к путям. 0 сохраняет одинаковое напряжение по всей зоне."},
+    {key="rail_feed_end",label="Ввод питания от конца пути",kind="number",min=0,max=1,default=0,decimals=0,zoneOnly=true,help="0 — ввод от меньшей путевой координаты, 1 — от большей. Для каждого отрезка зоны используется выбранная сторона."},
+    {key="compressor_enabled",label="Моделировать мотор-компрессоры",kind="boolean",default=true,category="Потребители",help="Расчёт пуска и работы МК для поездов без штатной телеметрии. Штатный ток остаётся в балансе."},
     {key="generic_enabled",label="Универсальная модель нагрузки",kind="boolean",default=true,category="Потребители",help="Неизвестные составы используют оценку по тяге, скорости и напряжению. Оценка отмечается в списке поездов."},
     {key="simulation_interval",label="Шаг расчёта сети, с",kind="number",min=0.05,max=0.25,default=0.1,decimals=2,category="Производительность",help="Защита и энергия интегрируются по времени. Больший шаг уменьшает частоту расчётов, но замедляет реакцию."},
     {key="telemetry_interval",label="Обновление панели, с",kind="number",min=0.5,max=5,default=1,decimals=1,category="Производительность",help="Данные передаются только администраторам с открытой панелью. Один снимок используется для нескольких клиентов."}
@@ -208,6 +215,7 @@ function P.ValidateConfig(input, base)
     if result.fluctuation_min > result.fluctuation_max then return nil, "Минимальный интервал колебаний не может быть больше максимального." end
     -- No mutable table from Defaults or the caller escapes validation.
     if not input.train_overrides and not (base and base.train_overrides) then result.train_overrides={} end
+    if result.rail_feed_end % 1 ~= 0 then return nil, "Сторона ввода должна быть 0 или 1." end
     return result
 end
 
@@ -251,6 +259,21 @@ function P.ResetState(state, config, now)
     return state
 end
 
+local function heatAfter(heat, ratio, dt, tripDelay)
+    local excess = ratio * ratio - 1
+    local rate = excess > 0 and excess or excess / 3
+    return clamp(heat + rate * dt / tripDelay, 0, 1)
+end
+
+function P.WillTripSection(state, config, current, dt, now)
+    if not config.enabled or not config.protection or state.tripped_until > now then return false end
+    local heat = state.heat
+    if state.tripped_until > 0 then
+        heat = clamp(heat - dt / (config.trip_delay * 2), 0, .5)
+    end
+    return heatAfter(heat, math.abs(current) / config.current_limit, dt, config.trip_delay) >= 1
+end
+
 -- dt: simulation seconds, clamped to [0,1] to bound a server-hitch step.
 -- now: monotonic seconds, used for event deadlines and automatic reclosing.
 -- current: signed demand in amperes; negative values mean regeneration.
@@ -287,7 +310,7 @@ function P.Step(state, config, dt, now, current, randomFn, supply)
     local ripple = c.ripple * (math.sin(now * 2.3) * 0.7 + math.sin(now * 5.1) * 0.3)
     state.source = clamp(state._source + ripple, c.source_min, c.source_max)
 
-    if supply then state.source = math.min(supply.voltage, c.source_max) end
+    if supply and supply.voltage then state.source = math.min(supply.voltage, c.source_max) end
 
     if not c.enabled then
         state.voltage, state.current, state.heat, state.tripped_until = state.source, 0, 0, 0
@@ -327,11 +350,7 @@ function P.Step(state, config, dt, now, current, randomFn, supply)
     local acceptedCurrent = draw - acceptedRegen
     local ratio = math.abs(acceptedCurrent) / c.current_limit
     if c.protection then
-        if ratio > 1 then
-            state.heat = clamp(state.heat + (ratio * ratio - 1) * dt / c.trip_delay, 0, 1)
-        else
-            state.heat = math.max(0, state.heat - (1 - ratio * ratio) * dt / (c.trip_delay * 3))
-        end
+        state.heat = heatAfter(state.heat, ratio, dt, c.trip_delay)
         if state.heat >= 1 then
             state.tripped_until = now + c.reclose_delay
             state.trips = state.trips + 1
@@ -340,7 +359,7 @@ function P.Step(state, config, dt, now, current, randomFn, supply)
         end
     end
 
-    local floor = supply and math.min(c.floor_voltage, state.source) or c.floor_voltage
+    local floor = supply and supply.voltage and math.min(c.floor_voltage, state.source) or c.floor_voltage
     local targetVoltage = clamp(state.source - acceptedCurrent * c.resistance, floor, c.source_max)
     if event and event.kind == "dip" then
         local depth = finite(event.depth) and clamp(event.depth, 0, 1000) or 0
@@ -361,9 +380,11 @@ function P.Step(state, config, dt, now, current, randomFn, supply)
 
     state.draw_current = state.voltage>0 and draw or 0
     state.regen_current = state.voltage>0 and acceptedRegen or 0
-    local factor = state.voltage * dt / 3600000
-    state.kwh_draw = state.kwh_draw + factor * state.draw_current
-    state.kwh_regen = state.kwh_regen + factor * state.regen_current
+    if not supply or not supply.distributed then
+        local factor = state.voltage * dt / 3600000
+        state.kwh_draw = state.kwh_draw + factor * state.draw_current
+        state.kwh_regen = state.kwh_regen + factor * state.regen_current
+    end
     return state, transition
 end
 

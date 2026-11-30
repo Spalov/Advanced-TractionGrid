@@ -1,7 +1,7 @@
 -- Advanced TractionGrid for Metrostroi. Legacy namespace and paths are stable APIs.
 PanMetroPower=PanMetroPower or {}
 AdvancedTractionGrid=PanMetroPower
-local shared={"sh_model.lua","sh_track.lua","sh_zones.lua","sh_supply.lua","sh_layouts.lua","sh_transfer.lua"}
+local shared={"sh_model.lua","sh_gslpe.lua","sh_track.lua","sh_zones.lua","sh_supply.lua","sh_layouts.lua","sh_transfer.lua"}
 if SERVER then
     for _,name in ipairs(shared) do AddCSLuaFile("pan_metropower/"..name) end
     AddCSLuaFile("pan_metropower/cl_panel.lua")
@@ -16,6 +16,7 @@ if SERVER then
     include("pan_metropower/sv_trains.lua")
     include("pan_metropower/sv_pickups.lua")
     include("pan_metropower/sv_ownership.lua")
+    include("pan_metropower/sv_gslpe.lua")
     include("pan_metropower/sv_grid.lua")
     include("pan_metropower/sv_track_index.lua")
     include("pan_metropower/sv_track.lua")

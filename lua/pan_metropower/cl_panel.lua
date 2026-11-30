@@ -151,7 +151,7 @@ local function NormalizeSnapshot(data)
         return result
     end
     local result = record(data, {
-        revision="i", version="s", release_kind="s", map="s", active="b", reason="s", sample_time="n", event_revision="i",
+        revision="i", version="s", engine="s", release_kind="s", map="s", active="b", reason="s", sample_time="n", event_revision="i",
         train_page="i", train_pages="i", section_page="i", section_pages="i",
         train_count="i", section_count="i", event_count="i", estimated="i", view_id="i"
     })
@@ -187,20 +187,21 @@ local function NormalizeSnapshot(data)
     end
     result.totals = record(data.totals or {}, {
         voltage="n", source="n", current="n", draw="n", regen="n", sections="i", trips="i",
-        kwh_draw="n", kwh_regen="n", overloaded="i", active_sections="i"
+        kwh_draw="n", kwh_regen="n", overloaded="i", active_sections="i",
+        kw_input="n", kw_draw="n", kw_regen="n", kw_unaccepted="n", kw_loss="n", rail_limited="i"
     })
     if not result.totals then return nil end
     -- Wider than the current 24/40/40 page sizes to accept older, smaller unpaged snapshots.
     result.sections = array(data.sections, 128, function(row)
         local copy = record(row, {id="id", label="s", voltage="n", source="n", current="n", heat="n",
-            status="s", trips="i", draw="n", regen="n", kwh_draw="n", kwh_regen="n"})
+            status="s", trips="i", draw="n", regen="n", kwh_draw="n", kwh_regen="n", kw_loss="n", rail_limited="b"})
         if not copy or copy.id == nil then return nil end
         return copy
     end)
     result.trains = array(data.trains, 256, function(row)
         local copy = record(row, {id="i", class="s", voltage="n", current="n", traction="n", aux="n",
             compressor="n", regen="n", model="s", adapter="s", mode="s", mk="s", quality="s", adapter_status="s",
-            estimated_contact="b", compatible="b"})
+            estimated_contact="b", compatible="b", regen_offered="n", line_kw="n", line_voltage="n"})
         if not copy or copy.id == nil then return nil end
         if type(row.feeders) == "table" then
             local feeders = array(row.feeders, 128, function(id)
@@ -513,7 +514,7 @@ local function BuildLive(frame, parent)
     frame.OverviewRight = right
     local actions = Group(right, "Быстрые действия")
     actions:Dock(TOP)
-    actions:SetTall(199)
+    actions:SetTall(170)
     actions:DockMargin(0, 0, 0, 10)
     local combo = vgui.Create("DComboBox", actions)
     combo:Dock(TOP)
@@ -524,9 +525,9 @@ local function BuildLive(frame, parent)
     combo.OnSelect = function(_, _, _, data) S.selected = data or "all" end
     frame.SectionCombo = combo
     local first = vgui.Create("DPanel", actions)
-    first:Dock(TOP) first:SetTall(42) first:DockMargin(0, 8, 0, 0) first.Paint = function() end
+    first:Dock(TOP) first:SetTall(34) first:DockMargin(0, 7, 0, 0) first.Paint = function() end
     local second = vgui.Create("DPanel", actions)
-    second:Dock(TOP) second:SetTall(42) second:DockMargin(0, 6, 0, 0) second.Paint = function() end
+    second:Dock(TOP) second:SetTall(34) second:DockMargin(0, 6, 0, 0) second.Paint = function() end
     local dip = Button(first, "Просадка", function() EventDialog("dip") end, C.amber)
     dip:Dock(LEFT) dip:SetWide(130)
     local blackout = Button(first, "Отключить", function() EventDialog("blackout") end, C.red)
@@ -542,6 +543,10 @@ local function BuildLive(frame, parent)
     local note = Label(actions, "Команда действует на выбранные секции.", "PMP.Small", C.muted)
     note:Dock(FILL) note:SetWrap(true)
     frame.ActionButtons = {reset, blackout, dip}
+    local balance = Group(right, "Баланс gSLPE · кВт")
+    balance:Dock(TOP) balance:SetTall(86) balance:DockMargin(0, 0, 0, 10)
+    frame.PowerBalance = Label(balance, "Ожидание данных…", "PMP.Small", C.muted)
+    frame.PowerBalance:Dock(FILL) frame.PowerBalance:SetWrap(true)
     local recent = Group(right, "Последние события")
     recent:Dock(FILL)
     frame.OverviewEvents = List(recent, {{"Время", 64}, {"Событие"}}, 180)
@@ -615,7 +620,7 @@ local function BuildTables(frame,sectionPanel,trainPanel,eventPanel)
     end
     Pager(frame,trainPanel,"train")
     frame.TrainDetail=Label(trainPanel,"Выберите вагон, чтобы увидеть тип и подключение.","PMP.Small",C.muted)
-    frame.TrainDetail:Dock(BOTTOM) frame.TrainDetail:SetTall(48) frame.TrainDetail:SetWrap(true)
+    frame.TrainDetail:Dock(BOTTOM) frame.TrainDetail:SetTall(64) frame.TrainDetail:SetWrap(true)
     frame.Trains=List(trainPanel,{{"ID",40},{"Класс поезда"},{"Тяга, А",68},{"Собств., А",75},
         {"МК, А",120},{"Возврат, А",80},{"Итого, А",74},{"Режим",95},{"Модель",112}},180,"train")
     frame.Trains:Dock(FILL)
@@ -705,9 +710,9 @@ local function BuildSettingsTab(frame, parent)
         local categories={}
         for _,item in ipairs(P.Schema or {}) do
             local category=item.category or ""
-            if not categories[category] then
+            if not item.zoneOnly and not categories[category] then
                 categories[category]=true
-                for _,candidate in ipairs(P.Schema) do if candidate.category==item.category then fields[#fields+1]=candidate end end
+                for _,candidate in ipairs(P.Schema) do if not candidate.zoneOnly and candidate.category==item.category then fields[#fields+1]=candidate end end
             end
         end
         local selector=vgui.Create("DComboBox",self.SettingsScroll)
@@ -840,7 +845,9 @@ local function RefreshTrainDetail(frame)
     frame.TrainDetail:SetText(Text(selected.class) .. " · " .. Text(selected.adapter) .. " · Секции: " .. Text(selected.feeders)
         .. "\n" .. (qualities[selected.quality] or models[selected.model] or "Источник данных не указан")
         .. (selected.adapter_status == "quarantined" and " · Адаптер временно изолирован" or "")
-        .. (selected.estimated_contact and " · Расчётное подключение к общей сети" or ""))
+        .. (selected.estimated_contact and " · Расчётное подключение к общей сети" or "")
+        .. (selected.line_kw and ("\nРельс у вагона: "..Num(selected.line_voltage).." В · Мощность из сети: "..Num(selected.line_kw,1)
+            .." кВт · Возврат: "..Num(selected.regen).." / "..Num(selected.regen_offered).." А") or ""))
 end
 
 local function UpdateView()
@@ -857,6 +864,11 @@ local function UpdateView()
     frame.MetricDeltas = S.metricDeltas
     frame.Energy:SetText("Потреблено: "..Num(totals.kwh_draw, 2).." кВт·ч  ·  Возвращено: "..Num(totals.kwh_regen, 2).." кВт·ч")
     frame.Energy:SetTooltip("Нагрузка: "..Num(totals.draw).." А · Рекуперация: "..Num(totals.regen).." А · Расчётных вагонов: "..Num(snapshot.estimated))
+    frame.PowerBalance:SetText(totals.kw_input and ("Источники  "..Num(totals.kw_input,1).."   ·   Нагрузка  "..Num(totals.kw_draw,1)
+        .."\nВозврат  "..Num(totals.kw_regen,1).."   ·   Не принято  "..Num(totals.kw_unaccepted,1)
+        .."\nПотери  "..Num(totals.kw_loss,1)) or "Нет измерений")
+    frame.PowerBalance:SetTooltip("Нагрузка включает энергию, полученную от других поездов. Потери рассчитаны по сопротивлению сети."
+        .. ((totals.rail_limited or 0)>0 and ("\nДействуют пределы напряжения в путевых зонах: "..totals.rail_limited) or ""))
     for _, kind in ipairs({"train", "section"}) do
         local pager = frame[kind.."Pager"]
         local page, pages = snapshot[kind.."_page"], snapshot[kind.."_pages"]
@@ -867,7 +879,8 @@ local function UpdateView()
     end
     frame.VersionBadge:SetRelease(snapshot.version,snapshot.release_kind)
     frame.Subtitle:SetText("Карта: "..Text(snapshot.map).."   ·   "
-        ..(snapshot.active and "Модель питания активна" or "Модель питания отключена"))
+        ..(snapshot.active and "Модель питания активна" or "Модель питания отключена")
+        ..(snapshot.engine and ("   ·   "..Text(snapshot.engine)) or ""))
     local ownership=snapshot.ownership or {}
     local details=Text(snapshot.reason)
     if ownership.mode then

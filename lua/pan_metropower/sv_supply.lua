@@ -297,6 +297,35 @@ function P.DispatchApplySupplySwitch(zone, target, note, operator)
     return true, "Переключение выполнено."
 end
 
+-- A section whose fuse opens cannot supply or absorb current for another
+-- section in this sample. Keep the predicted fuse current so Step can commit
+-- the trip and emit its event. Each pass can exclude at least one member.
+local function balanceSource(members, dt, now)
+    for _ = 1, #members + 1 do
+        local draw, offered = 0, 0
+        for _, member in ipairs(members) do
+            if not member.tripping and not member.localOnly then
+                draw = draw + member.draw
+                offered = offered + member.regen
+            end
+        end
+        local accepted = P.AcceptSupplyRegen(draw, offered, 1)
+        local fraction = offered > 0 and accepted / offered or 0
+        local sourceCurrent, excluded = 0, false
+        for _, member in ipairs(members) do
+            if not member.tripping then
+                local regen = member.localOnly and math.min(member.draw, member.regen) or member.regen * fraction
+                local current = member.draw - regen
+                member.mode.regen = regen
+                if P.WillTripSection(member.section, member.section.zoneConfig, current, dt, now) then
+                    member.tripping, excluded = true, true
+                else sourceCurrent = sourceCurrent + current end
+            end
+        end
+        if not excluded then return math.max(0, sourceCurrent) end
+    end
+end
+
 -- Shared-source loads are sampled once per controller step. Each zone keeps
 -- its own feeder resistance and protection settings.
 function P.DispatchStepSupply(loads, dt, now, connected)
@@ -322,12 +351,12 @@ function P.DispatchStepSupply(loads, dt, now, connected)
             or (event and event.kind == "blackout" and event.untilTime > now)
         if not blocked and sources[source] then
             local group = groups[source]
-            if not group then group = {draw = 0, regen = 0, members = {}}; groups[source] = group end
+            if not group then group = {}; groups[source] = group end
             local draw = input and input.draw or 0
             local regen = input and input.regen * section.zoneConfig.regen_efficiency or 0
-            group.draw, group.regen = group.draw + draw, group.regen + regen
             mode.offered = regen
-            group.members[#group.members + 1] = {mode = mode, regen = regen}
+            group[#group + 1] = {mode = mode, draw = draw, regen = regen, section = section,
+                localOnly = event and event.kind == "dip" and event.untilTime > now}
             local sourceState = sourceStates[source]
             if section.voltage > 0 and (not sourceState or sourceState.voltage > 0) then latestLoads[zone] = draw end
         end
@@ -343,21 +372,15 @@ function P.DispatchStepSupply(loads, dt, now, connected)
                 config.current_limit, config.resistance, config.floor_voltage = source.capacity, 0, 0
                 state.config = config
             end
-            local accepted, sourceCurrent = 0, 0
-            if group then
-                local unaccepted
-                accepted, unaccepted, sourceCurrent = P.AcceptSupplyRegen(group.draw, group.regen, 1)
-            end
+            local sourceCurrent = group and balanceSource(group, dt, now) or 0
             local _, transition = P.Step(state, state.config, dt, now, sourceCurrent, math.random)
             if transition and P.DispatchRecordEvent then
                 P.DispatchRecordEvent(nil, source.name .. (transition == "trip" and ": защита отключила источник" or ": источник восстановлен"))
             end
             if group then
-                local fraction = group.regen > 0 and accepted / group.regen or 0
-                for _, member in ipairs(group.members) do
+                for _, member in ipairs(group) do
                     member.mode.off = state.voltage <= 0
                     member.mode.voltage, member.mode.source = state.voltage, source.id
-                    member.mode.regen = member.regen * fraction
                 end
             end
         end

@@ -111,12 +111,12 @@ local function contactChanged(bogey, index, now, position)
     if math.random() > clamp(1 - number(bogey.MotorPower) / 2, 0, 1) then spark(bogey, position, volume) end
 end
 
-local function supply(feeder,bogey)
+local function supply(feeder,bogey,cable)
     if P.Active then
         -- Shared Metrostroi exports are compatibility outputs. A foreign
         -- direct writer must not change collector voltage between grid ticks.
         if type(P.SupplyVoltage) ~= "function" then return 0 end
-        return math.max(0, number(P.SupplyVoltage(feeder,bogey)))
+        return math.max(0, number(P.SupplyVoltage(feeder,bogey,cable)))
     end
     local M = Metrostroi or {}
     if P.FeederIsOff and P.FeederIsOff(feeder) then return 0 end
@@ -166,7 +166,7 @@ function P.CheckBogeyVoltage(bogey, deltaTime)
     for index = 1, 2 do
         local cable = bogey.Connectors[index]
         if IsValid(cable) and cable.Coupled == bogey and cable.Power then
-            availableVoltage = math.max(availableVoltage, supply(nil,bogey))
+            availableVoltage = math.max(availableVoltage, supply(nil,bogey,true))
         end
     end
     -- A feeder shut down since the last entity tick must also stop electrical
@@ -221,7 +221,7 @@ function P.CheckBogeyVoltage(bogey, deltaTime)
         else
             local cable = bogey.Connectors[index]
             if IsValid(cable) and cable.Coupled == bogey then
-                if cable.Power then voltage = math.max(voltage, supply(nil,bogey)) end
+                if cable.Power then voltage = math.max(voltage, supply(nil,bogey,true)) end
             else bogey.Connectors[index] = nil end
         end
     end

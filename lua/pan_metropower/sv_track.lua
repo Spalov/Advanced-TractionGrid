@@ -152,19 +152,19 @@ function P.PowerTrackZoneAt(pos,candidates)
     local ok,nearest,other=pcall(nearestPosition,pos)
     if not ok or type(nearest)~="table" or type(nearest.path)~="table" or not finite(nearest.x) or not finite(nearest.distance) then return end
     if other and other.path~=nearest.path and math.abs(other.distance-nearest.distance)<1 then return end
-    local found
+    local found, branch
     for _, zone in ipairs(candidates) do
         if not found or zone.id<found.id then
             for i=1,P.TrackPartCount(zone) do
                 local track=P.TrackPart(zone,i)
                 if pathFor(track.path)==nearest.path and nearest.x>=track.from and nearest.x<=track.to and P.TrackZoneUsable(zone) then
-                    found=zone
+                    found,branch=zone,i
                     break
                 end
             end
         end
     end
-    return found
+    return found,branch,nearest.x
 end
 
 local function signalIndex()

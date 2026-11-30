@@ -1,6 +1,6 @@
 -- Portable layouts contain JSON data only. Nothing from a pack is executed.
 local P=PanMetroPower
-P.LayoutAPI=3
+P.LayoutAPI=4
 P.LayoutMaxBytes=49152
 P.LayoutCatalogLimit=48
 P.LayoutExportRoot="pan_metropower/layout_exports"
@@ -51,7 +51,7 @@ function P.ValidatePowerLayoutPack(t)
     if #zones==0 then return nil,"В наборе должна быть хотя бы одна зона." end
     local required=P.TrackZoneNeedsAPI and P.TrackZoneNeedsAPI(zones) or 1
     if t.supply~=nil then
-        required=3
+        required=math.max(required,3)
         local supply, supplyError=P.ValidateSupplyLayout(t.supply)
         if not supply then return nil,supplyError end
         if supply.enabled or #supply.links==0 then return nil,"Схема в наборе должна быть выключена и содержать привязки." end
@@ -115,6 +115,7 @@ function P.LayoutFilename(pack,digest)
     return pack.id:sub(1,20).."_v"..pack.version.."_"..digest:sub(1,16)..".json"
 end
 function P.LayoutPublishInstructions(pack,folder)
+    local version=({[1]="1.5",[2]="1.6",[3]="1.7",[4]="1.8"})[pack.requires_api] or P.Version
     return "ATG · Публикация набора разметки\n\n"..
         "1. Папка аддона: garrysmod/data/"..folder.."\n"..
         "Внутри уже есть addon.json и data_static с разметкой. Сохранённые JSON не переименовывайте.\n\n"..
@@ -125,7 +126,7 @@ function P.LayoutPublishInstructions(pack,folder)
         "4. В необходимых предметах Мастерской укажите ATG и саму карту.\n"..
         "ATG: https://steamcommunity.com/sharedfiles/filedetails/?id=3802158656\n"..
         (pack.map_workshop_id~="" and "Карта: https://steamcommunity.com/sharedfiles/filedetails/?id="..pack.map_workshop_id.."\n" or "Workshop ID карты автор не указал; найдите страницу используемой карты.\n")..
-        (pack.requires_api==2 and "Для путевых участков нужен ATG 1.6+ с такой же путевой схемой.\n\n" or "Для этого набора нужен ATG 1.5+.\n\n")..
+        "Для этого набора нужен ATG "..version.."+ с совместимой путевой схемой.\n\n"..
         "5. На выделенном сервере набор должен быть установлен на сервер, например через его Workshop-коллекцию. "..
         "Личной подписки игрока для изменения сервера недостаточно. Перезапустите карту/сервер.\n"..
         "На чистой карте один совместимый набор применится автоматически. При нескольких наборах администратор выбирает его в ATG → Наборы разметки. "..

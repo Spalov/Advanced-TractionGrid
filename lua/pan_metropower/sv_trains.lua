@@ -1,6 +1,10 @@
 -- Train adapters produce one electrical balance PER WAGON, never per bogey.
 -- This module reads simulation outputs. It never changes train controls/relays.
 local P=PanMetroPower
+local E=P.Physics
+local standardPickups={"FrontBogey","RearBogey"}
+local articulatedPickups={"FrontBogey","MiddleBogey"}
+local rusichCollector="sys_81_740_tr_7b.lua"
 P.Adapters=P.Adapters or {}
 P.AdapterRevision=P.AdapterRevision or 0
 P.TrainCache=setmetatable({}, {__mode="k"})
@@ -58,7 +62,59 @@ P.RegisterTrainAdapter("ej",{priority=10,match=matches({"_ezh","_em508","_em509"
 P.RegisterTrainAdapter("540",{priority=10,match=matches({"81-540","81-541"})})
 P.RegisterTrainAdapter("760",{priority=10,match=matches({"81-760"}),compressor_start_delay=5})
 P.RegisterTrainAdapter("761",{priority=10,match=matches({"81-761"}),compressor_start_delay=5})
+-- Some Workshop inverter systems report signed motor current plus auxiliaries.
+local function splitInverter(train, s, multiplier, compressor)
+    local total=number(field(train.Electric,"Itotal"))
+    local amps=number(field(train.AsyncInverter,"Current"))
+    local mode=number(field(train.AsyncInverter,"Mode"))
+    if not total or not amps or not mode then return s end
+    local motor=amps*multiplier
+    local aux=math.max(0,total-motor)
+    s.native_draw=mode>0 and math.max(0,motor) or 0
+    s.native_compressor=compressor and clamp(compressor,0,aux) or nil
+    s.native_aux=aux-(s.native_compressor or 0)
+    s.brake=mode<0
+    return s
+end
+local function readRusich(train,now,s)
+    local compressor=number(field(train.Electric,"CompressorCurrent"))
+    if not compressor then return s end
+    splitInverter(train,s,2,compressor)
+    if s.native_compressor then
+        s.compressor=s.native_compressor>0
+        s.native_mk_starting=s.compressor and number(field(train.Electric,"CompressorStartingTimer"),0)>now
+    end
+    return s
+end
+local function readYauza(train,_,s)
+    if number(field(train.Electric,"BVKA_KM1")) then splitInverter(train,s,1) end
+    return s
+end
+local function readModern(train,_,s)
+    local mode=number(field(train.AsyncInverter,"Mode"))
+    if mode then s.brake=mode<0 end
+    return s
+end
+
+P.RegisterTrainAdapter("720",{priority=10,match=matches({"81-720","81-721"}),read=readYauza})
+P.RegisterTrainAdapter("722",{priority=10,match=matches({"81-722","81-723","81-724"}),read=readModern})
+P.RegisterTrainAdapter("740",{priority=10,match=matches({"81-740","81-741"}),read=readRusich})
+P.RegisterTrainAdapter("765",{priority=11,match=matches({"81-765","81-766","81-767","81-760e","81-761e","81-763e"}),
+    read=readModern,compressor_start_delay=5})
+-- A 775's pneumatic timestamp can use either 0.3 or 5 seconds. Use
+-- the observed start edge, not an assumed timestamp offset.
+P.RegisterTrainAdapter("775",{priority=10,match=matches({"81-775","81-776","81-777"}),read=readModern})
 P.RegisterTrainAdapter("generic",{priority=-1000,match=function() return true end})
+
+function P.TrainPickupKeys(train)
+    -- The 81_740_TR_7B collector uses the front and articulation bogeys.
+    local source=field(train.TR,"FileName")
+    if type(source)=="string" and source:sub(-#rusichCollector)==rusichCollector
+        or source==nil and IsValid(train.MiddleBogey) and train:GetClass():match("^gmod_subway_81%-74[01]") then
+        return articulatedPickups
+    end
+    return standardPickups
+end
 
 function P.ResolveAdapter(class)
     local chosen, priority="generic",-math.huge
@@ -76,7 +132,7 @@ local function signals(train, now, adapter)
     local brake=number(field(e,"EnergyChange"),0)<0 or number(field(ps,"PT"),0)>0
         or number(field(ps,"SelectedPosition"),0)>=3 or (mode~=nil and mode<0)
     local power,hasDrive=0,false
-    for _,key in ipairs({"FrontBogey","RearBogey"}) do
+    for _,key in ipairs(P.TrainPickupKeys(train)) do
         local b=train[key]
         if IsValid(b) then
             local v=number(b.MotorPower)
@@ -119,8 +175,8 @@ local function same(a,b)
     return true
 end
 
-local signalNumbers={"native_draw","native_regen","power","speed","aux_voltage","compressor_start"}
-local signalBooleans={"hasDrive","brake","compressor","powered","aux_powered","includes_aux"}
+local signalNumbers={"native_draw","native_regen","native_aux","native_compressor","power","speed","aux_voltage","compressor_start"}
+local signalBooleans={"hasDrive","brake","compressor","powered","aux_powered","includes_aux","native_mk_starting"}
 local function readAdapter(adapter,train,now,s)
     local result=adapter.read(train,now,s)
     if type(result)~="table" then return nil end
@@ -137,6 +193,7 @@ local function readAdapter(adapter,train,now,s)
     end
     -- An absent/invalid total must not suppress modeled auxiliaries and MK.
     if normalized.includes_aux and (number(normalized.native_draw)==nil or normalized.native_draw<0) then return nil end
+    if (normalized.native_aux or 0)<0 or (normalized.native_compressor or 0)<0 then return nil end
     return normalized
 end
 
@@ -170,18 +227,11 @@ function P.TrainLoad(train, voltage, now)
     local c=P.Config
     local p=degraded and P.TrainParameters("generic",c) or cache.parameters
     local rewound=cache.time and now<cache.time
-    if rewound then
-        cache.mkOn,cache.mkStart,cache.mkSignalStart=nil,nil,nil
-        -- A clock reset is not physical acceleration. Discard the old speed
-        -- sample before estimating a demand for trains without drive signals.
-        cache.speed=nil
-    end
-    local elapsed=math.max(0.001,now-(cache.time or now))
+    if rewound then cache.mkOn,cache.mkStart,cache.mkSignalStart=nil,nil,nil end
+    cache.time=now
     local speed=clamp(s.speed,0,250)
-    local acceleration=cache.speed and (speed-cache.speed)/elapsed or 0
-    cache.time,cache.speed=now,speed
+    -- Speed is used for counter-EMF. A downhill coast does not request traction.
     local power=clamp(s.power,0,1)
-    if not s.hasDrive and acceleration>0.1 then power=clamp(acceleration/3,0.08,1) end
     local brake=s.brake==true
     if brake then power=0 end
     local tractionConnected=voltage>0 and s.powered~=false
@@ -190,7 +240,8 @@ function P.TrainLoad(train, voltage, now)
     local auxVoltage=math.min(clamp(voltage,0,2000),clamp(number(s.aux_voltage,voltage),0,2000))
     local auxConnected=auxVoltage>0 and auxAllowed~=false
     local connected=tractionConnected or auxConnected
-    local mk=auxConnected and c.compressor_enabled and p.has_compressor and s.compressor==true
+    local mk=auxConnected and s.compressor==true and (s.native_aux~=nil or c.compressor_enabled and p.has_compressor)
+    local modelCompressor=mk and s.native_aux==nil
     local signalStart=number(s.compressor_start)
     if mk and (not cache.mkOn or (signalStart and signalStart~=cache.mkSignalStart)) then
         -- A native timestamp gives the age when first observed. After a supply
@@ -203,16 +254,17 @@ function P.TrainLoad(train, voltage, now)
     cache.mkSignalStart=signalStart
     cache.observed=true
     local mkAge=mk and math.max(0,now-cache.mkStart) or 0
-    local starting=mk and mkAge<p.mk_tau*5
+    local starting=modelCompressor and mkAge<p.mk_tau*5 or mk and s.native_mk_starting==true
     local native=number(s.native_draw)
     -- An adapter's declared total is authoritative, including zero. Only an
     -- unknown traction-only system may expose a dummy zero under active drive.
     local measured=native~=nil and (s.includes_aux==true or not degraded and cache.adapter~="generic" or native~=0 or power==0)
-    local input={voltage=measured and 750 or math.floor(clamp(voltage,0,2000)*2)/2,power=power,speed=math.floor(speed),starting=starting,
+    local input={voltage=math.floor(clamp(voltage,0,2000)*2)/2,power=power,speed=math.floor(speed),starting=starting,
         brake=brake,native=number(s.native_draw),regen=number(s.native_regen),mk=mk,
         connected=connected,traction_connected=tractionConnected,aux_connected=auxConnected,
-        mk_voltage=mk and math.floor(auxVoltage*2)/2 or 0,
-        measured=measured,includes_aux=s.includes_aux==true,degraded=degraded==true}
+        aux_voltage=auxConnected and math.floor(auxVoltage*2)/2 or 0,
+        measured=measured,includes_aux=s.includes_aux==true,degraded=degraded==true,
+        native_aux=s.native_aux,native_compressor=s.native_compressor}
     P.TrainStats.samples=P.TrainStats.samples+1
     if not starting and same(cache.last,input) and cache.result then
         P.TrainStats.reused=P.TrainStats.reused+1
@@ -223,14 +275,14 @@ function P.TrainLoad(train, voltage, now)
         local scale=clamp(input.voltage/750,0,1.4)
         if measured and tractionConnected then traction=brake and not s.includes_aux and 0 or clamp(native,0,p.max_current)
         elseif not measured and tractionConnected and c.generic_enabled then
-            -- A bounded motor approximation: lower back EMF at low speed;
-            -- reduced current at low voltage, never constant-power runaway.
-            traction=p.traction_current*power*scale/(1+speed/90)
+            traction=E.TractionCurrent(input.voltage,power,speed,p.traction_current)
         end
-        if auxConnected then aux=(p.base_current+c.auxiliary_current*p.aux_scale)*(measured and 1 or scale) end
-        -- Profile currents are amperes at 750 V. This bounded approximation
-        -- scales modeled MK draw with its live supply; native traction is intact.
-        if mk then compressor=(p.mk_run+(starting and (p.mk_start-p.mk_run)*math.exp(-mkAge/p.mk_tau) or 0))*clamp(input.mk_voltage/750,0,1.4) end
+        if auxConnected then
+            aux=number(s.native_aux,(p.base_current+c.auxiliary_current*p.aux_scale)*clamp(input.aux_voltage/750,0,1.4))
+            if modelCompressor then
+                compressor=E.CompressorCurrent(input.aux_voltage,p.mk_start,p.mk_run,mkAge,p.mk_tau)
+            elseif mk then compressor=number(s.native_compressor,0) end
+        end
         if s.includes_aux then
             aux,compressor=0,0
             -- Explicit total-current adapters already include auxiliaries even
@@ -252,7 +304,7 @@ function P.TrainLoad(train, voltage, now)
     local result={traction=traction,aux=aux,compressor=compressor,regen=regen,
         draw=traction+aux+compressor,adapter=cache.adapter,
         model=degraded and "fallback" or (measured and "native" or "estimated"),
-        quality=degraded and "fallback" or (measured and (s.includes_aux and "native_total" or "mixed") or "estimated"),
+        quality=degraded and "fallback" or (measured and ((s.includes_aux or s.native_aux~=nil) and "native_total" or "mixed") or "estimated"),
         adapter_status=degraded and "quarantined" or "ok",
         mode=not connected and "off" or (tractionConnected and brake and "brake" or tractionConnected and (power>0 or traction>0) and "traction" or "idle"),
         mk=not mk and "off" or starting and "starting" or "running"}

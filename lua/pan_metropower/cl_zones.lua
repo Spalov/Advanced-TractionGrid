@@ -117,9 +117,12 @@ local function validateCandidate(candidate)
     if not candidate then return nil,"Выберите зону в списке." end
     local copy=table.Copy(candidate)
     for _,key in ipairs(P.ZoneSettings)do
-        local value=tonumber(copy.settings[key])
-        if not value or value~=value or math.abs(value)==math.huge then return nil,"Параметры питания должны быть числами." end
-        copy.settings[key]=value
+        local value=copy.settings[key]
+        if value~=nil then
+            value=tonumber(value)
+            if not value or value~=value or math.abs(value)==math.huge then return nil,"Параметры питания должны быть числами." end
+            copy.settings[key]=value
+        end
     end
     local valid,err=P.ValidatePowerZone(copy)
     if not valid then return nil,err end
@@ -398,6 +401,7 @@ writeFields=function()
     fields.name:SetValue(draft and draft.name or "")
     fields.powered:SetValue(draft and draft.powered and 1 or 0)
     for _,key in ipairs(P.ZoneSettings)do fields[key]:SetValue(draft and tonumber(draft.settings[key]) or P.Defaults[key])end
+    frame.RailFields:SetVisible(draft~=nil and draft.track~=nil)
     frame.Loading=false
 end
 setPage=function(id)
@@ -646,9 +650,12 @@ function P.OpenZones()
                 tile:SetPos(((i-1)%columns)*(width+8),25+math.floor((i-1)/columns)*63);tile:SetSize(width,63)
             end
         end
+        return group
     end
     fieldRow("Источник",{{"source_min","Минимум источника","В"},{"source_max","Максимум источника","В"}})
     fieldRow("Нагрузка и защита",{{"floor_voltage","Минимум под нагрузкой","В"},{"resistance","Сопротивление","Ом"},{"current_limit","Допустимый ток","А"}})
+    frame.RailFields=fieldRow("gSLPE · Путевые отрезки",{{"rail_ohm_km","Сопротивление цепи","Ом/км"},
+        {"rail_feed_end","Ввод: 0 — начало, 1 — конец","код"}})
     local bounds=frame.Pages.bounds
     frame.Bounds=label(bounds,"","Small",C.muted);frame.Bounds:Dock(TOP);frame.Bounds:SetTall(23)
     local instructions=label(bounds,"1. Выберите первый угол  →  2. Укажите противоположный  →  3. Настройте питание","Text",C.blue)

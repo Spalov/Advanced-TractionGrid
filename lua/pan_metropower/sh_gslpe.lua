@@ -1,0 +1,99 @@
+-- gSLPE electrical kernel. All distances are metres, currents amperes,
+-- resistance ohms, voltage volts and instantaneous power watts.
+local P = PanMetroPower
+local E = {Name = "gSLPE", FullName = "gruzin Salix Like Physics Engine", ReferenceVoltage = 750}
+P.Physics = E
+
+local function clamp(value, lower, upper)
+    return math.max(lower, math.min(upper, value))
+end
+
+function E.CopperLoss(current, resistance)
+    return current * current * resistance
+end
+
+function E.EnergyKWh(watts, seconds)
+    return watts * seconds / 3600000
+end
+
+function E.AcceptRegen(draw, offered, efficiency)
+    return math.min(draw, offered * efficiency)
+end
+
+function E.CompressorCurrent(voltage, start, running, age, tau)
+    -- A reduced first-order electrical load model with I(t) at 750 V.
+    local current = running + (start - running) * math.exp(-age / tau)
+    return current * clamp(voltage / E.ReferenceVoltage, 0, 1.4)
+end
+
+-- Effective series DC approximation where no native line current is exposed.
+-- At stall the reference current defines V/R. Speed sets the equivalent
+-- counter-EMF. These coefficients describe gameplay estimates.
+function E.TractionCurrent(voltage, command, speed, referenceCurrent)
+    local emf = E.ReferenceVoltage * .8 * clamp(speed / 110, 0, 1)
+    return referenceCurrent * command * clamp((voltage - emf) / E.ReferenceVoltage, 0, 1.4)
+end
+
+-- Divide a wagon's injection among live pickups with close voltages.
+-- Each contact contributes at most once. Lower-voltage isolated supplies
+-- cannot sink current through a wagon in this network model.
+function E.Distribute(contacts, highest)
+    local sum = 0
+    for _, contact in ipairs(contacts) do
+        contact.weight = math.max(0, 1 - (highest - contact.voltage) / 20)
+        sum = sum + contact.weight
+    end
+    if sum > 0 then
+        for _, contact in ipairs(contacts) do contact.weight = contact.weight / sum end
+    end
+end
+
+local function byDistance(a, b)
+    return a.metres < b.metres
+end
+
+-- One explicitly fed track interval. Sweep upstream for branch currents
+-- (Kirchhoff), then downstream for voltages (Ohm). Equal distances are a
+-- single electrical node. The points also serve interpolated pickup reads.
+function E.SolveBranch(nodes, ohmsPerKm, bus, floor, ceiling, regenFraction)
+    table.sort(nodes, byDistance)
+    local current = 0
+    for i = #nodes, 1, -1 do
+        local node = nodes[i]
+        current = current + node.draw - node.regen * regenFraction
+        node.through = current
+    end
+    local previousMetres, raw, voltage = 0, bus, bus
+    local loss, limited = 0, false
+    for _, node in ipairs(nodes) do
+        local resistance = (node.metres - previousMetres) * ohmsPerKm / 1000
+        local idealVoltage = raw - node.through * resistance
+        local nextVoltage = clamp(idealVoltage, floor, ceiling)
+        -- When a limit applies, use the voltage drop delivered at the edge.
+        if raw == voltage and idealVoltage == nextVoltage then
+            loss = loss + E.CopperLoss(node.through, resistance)
+        else
+            loss = loss + node.through * (voltage - nextVoltage)
+        end
+        raw, limited = idealVoltage, limited or idealVoltage ~= nextVoltage
+        node.raw, node.voltage = raw, nextVoltage
+        previousMetres, voltage = node.metres, nextVoltage
+    end
+    return math.max(0, loss), limited
+end
+
+function E.BranchVoltage(profile, branch, metres)
+    local nodes = profile.branches[branch]
+    if not nodes or #nodes == 0 then return profile.bus end
+    local low, high = 1, #nodes
+    while low < high do
+        local mid = math.floor((low + high) / 2)
+        if nodes[mid].metres < metres then low = mid + 1 else high = mid end
+    end
+    local right, left = nodes[low], nodes[low - 1]
+    if metres >= right.metres then return right.voltage end
+    local start, raw = left and left.metres or 0, left and left.raw or profile.bus
+    if right.metres <= start then return right.voltage end
+    local position = (metres - start) / (right.metres - start)
+    return clamp(raw + (right.raw - raw) * position, profile.floor, profile.ceiling)
+end

@@ -51,8 +51,9 @@ end
 function P.TrackZoneNeedsAPI(zones)
     local api = 1
     for _, zone in ipairs(zones or {}) do
-        if zone.extra_tracks or (zone.track and zone.track.min) then return 3 end
-        if zone.track then api = 2 end
+        if zone.settings and (zone.settings.rail_ohm_km or zone.settings.rail_feed_end) then return 4 end
+        if zone.extra_tracks or (zone.track and zone.track.min) then api = math.max(api,3)
+        elseif zone.track then api = math.max(api,2) end
     end
     return api
 end

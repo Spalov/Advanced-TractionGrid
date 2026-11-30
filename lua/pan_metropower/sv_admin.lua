@@ -37,7 +37,8 @@ function P.Snapshot()
         sections[#sections+1]={id=state.id,label=state.label,voltage=rounded(state.voltage),
             current=rounded(state.current),source=rounded(state.source),heat=rounded(state.heat,1000),status=state.status,
             draw=rounded(state.draw_current),regen=rounded(state.regen_current),
-            trips=state.trips,kwh_draw=rounded(state.kwh_draw,10000),kwh_regen=rounded(state.kwh_regen,10000)}
+            trips=state.trips,kwh_draw=rounded(state.kwh_draw,10000),kwh_regen=rounded(state.kwh_regen,10000),
+            kw_loss=rounded((P.Finite(state.railLoss)+P.Finite(state.feederLoss))/1000),rail_limited=state.railLimited}
     end
     for _,row in pairs(P.Active and P.RowsByTrain or {}) do
         local copy={}
@@ -48,6 +49,7 @@ function P.Snapshot()
     table.sort(trains,function(a,b) return a.id<b.id end)
     local data={protocol=1,config=P.Config,revision=P.Revision,version=P.Version,release_kind=P.ReleaseKind,map=P.Map,
         active=P.Active,reason=P.Reason,sections=sections,trains=trains,events=P.Events,event_revision=P.EventRevision,
+        engine=P.Physics.Name,
         ownership=P.GetOwnershipStatus and P.GetOwnershipStatus() or nil,
         train_types=P.TrainTypes,
         totals=P.Totals or {},sample_time=P.SampleTime,estimated=P.EstimatedCount or 0,
@@ -212,12 +214,17 @@ addCommand("diagnostics", function(ply)
         if IsValid(ply) then ply:PrintMessage(HUD_PRINTCONSOLE,text) else print(text) end
     end
     local state=P.GetOwnershipStatus and P.GetOwnershipStatus() or {}
-    output("Версия "..P.Version.." | "..P.Map.." | "..P.Reason)
+    output("Версия "..P.Version.." | "..P.Physics.Name.." | "..P.Map.." | "..P.Reason)
     output("Управление: "..tostring(state.mode or "нет данных").." | замен: "..tostring(state.displaced or 0)
         .." | возвратов управления: "..tostring(state.reclaim_count or 0))
     output("Предыдущая сеть: "..tostring(state.hook_source or "не определена"))
     output("Предыдущее питание тележек: "..tostring(state.bogey_source or "не определено"))
     output("Связь с фидерами карты: "..(state.feeder_bridge and "активна" or "не требуется"))
+    local totals=P.Totals
+    if totals then
+        output(string.format("Баланс, кВт | Источники %.2f | Потребление %.2f | Принято %.2f | Не принято %.2f | Потери %.2f",
+            totals.kw_input,totals.kw_draw,totals.kw_regen,totals.kw_unaccepted,totals.kw_loss))
+    end
     if state.last_error and state.last_error~="" then output("Последняя ошибка: "..state.last_error) end
 end)
 addCommand("status", function(ply)
