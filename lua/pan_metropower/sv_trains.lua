@@ -206,7 +206,7 @@ function P.TrainLoad(train, voltage, now)
         cache.adapter,cache.definition=P.ResolveAdapter(cache.class)
         cache.parameters=P.TrainParameters(cache.adapter,P.Config)
         cache.revision,cache.adapterRevision=P.Revision,P.AdapterRevision
-        cache.last,cache.result,cache.badUntil=nil,nil,nil
+        cache.last,cache.result,cache.badUntil,cache.pickups=nil,nil,nil,nil
         if previousAdapter~=cache.adapter then cache.mkOn,cache.mkStart,cache.mkSignalStart=nil,nil,nil end
     end
     local adapter=cache.definition
@@ -275,7 +275,7 @@ function P.TrainLoad(train, voltage, now)
         local scale=clamp(input.voltage/750,0,1.4)
         if measured and tractionConnected then traction=brake and not s.includes_aux and 0 or clamp(native,0,p.max_current)
         elseif not measured and tractionConnected and c.generic_enabled then
-            traction=E.TractionCurrent(input.voltage,power,speed,p.traction_current)
+            traction=E.TractionCurrent(input.voltage,power,input.speed,p.traction_current,c.gslpe)
         end
         if auxConnected then
             aux=number(s.native_aux,(p.base_current+c.auxiliary_current*p.aux_scale)*clamp(input.aux_voltage/750,0,1.4))
@@ -291,8 +291,8 @@ function P.TrainLoad(train, voltage, now)
         end
         local nativeRegen=number(s.native_regen)
         if tractionConnected and nativeRegen~=nil then regen=clamp(nativeRegen,0,p.max_current)*p.regen_scale
-        elseif tractionConnected and not measured and c.generic_enabled and p.regen_capable and brake and speed>3 then
-            regen=p.regen_current*clamp(speed/50,0,1)*scale*p.regen_scale
+        elseif tractionConnected and not measured and c.generic_enabled and p.regen_capable and brake and input.speed>3 then
+            regen=p.regen_current*clamp(input.speed/50,0,1)*scale*p.regen_scale
         end
         -- Cap total draw once without destroying the component balance.
         local draw=traction+aux+compressor

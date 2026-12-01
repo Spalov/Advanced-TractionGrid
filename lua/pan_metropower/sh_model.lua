@@ -2,9 +2,9 @@
 -- Lua 5.1 compatible. This file deliberately has no dependency on Garry's Mod.
 PanMetroPower = PanMetroPower or {}
 local P = PanMetroPower
-P.Version = "1.8.0"
+P.Version = "1.8.1"
 P.Title = "ATG (Advanced TractionGrid)"
-P.ReleaseKind = "feature"
+P.ReleaseKind = "fix"
 P.ReleaseKinds = {
     {id="critical",name="Критическое обновление",colorName="Красный",rgb={248,92,100}},
     {id="fix",name="Багфикс",colorName="Оранжевый",rgb={255,146,51}},
@@ -16,14 +16,14 @@ P.ReleaseKinds = {
 P.Schema = {
     {key="enabled", label="Система питания включена", kind="boolean", default=true, help="ATG берёт управление сетью и питанием тележек на себя. При отключении восстанавливает предыдущие обработчики питания."},
     {key="source_min", label="Минимум подстанции, В", kind="number", min=300, max=1000, default=775, decimals=0, help="Нижняя граница напряжения источника до потерь под нагрузкой."},
-    {key="source_max", label="Максимум подстанции, В", kind="number", min=300, max=1000, default=800, decimals=0, help="Верхняя граница напряжения источника и напряжения рекуперации."},
-    {key="fluctuation_min", label="Минимальный интервал колебаний, с", kind="number", min=0.5, max=180, default=10, decimals=1, help="Минимальное время до выбора новой случайной цели напряжения."},
-    {key="fluctuation_max", label="Максимальный интервал колебаний, с", kind="number", min=0.5, max=180, default=25, decimals=1, help="Максимальное время до выбора новой случайной цели напряжения."},
-    {key="slew_rate", label="Скорость колебаний источника, В/с", kind="number", min=0.1, max=500, default=5, decimals=1, help="Ограничивает скорость перехода к новой цели; нагрузка учитывается отдельно."},
-    {key="ripple", label="Пульсации источника, В", kind="number", min=0, max=30, default=0.5, decimals=1, help="Амплитуда малых плавных пульсаций внутри заданного диапазона."},
-    {key="resistance", label="Сопротивление фидера, Ом", kind="number", min=0, max=0.2, default=0.001, decimals=3, help="Падение напряжения равно суммарному току фидера, умноженному на это сопротивление."},
-    {key="floor_voltage", label="Минимум под нагрузкой, В", kind="number", min=0, max=1000, default=740, decimals=0, help="Ограничение обычной просадки. Аварийное отключение даёт 0 В; учебная просадка может быть ниже этого порога."},
-    {key="current_limit", label="Длительный допустимый ток, А", kind="number", min=250, max=50000, default=30000, decimals=0, help="Ток выше предела нагревает защиту по квадрату превышения. Рекуперация также учитывается."},
+    {key="source_max", label="Максимум подстанции, В", kind="number", min=300, max=1000, default=805, decimals=0, help="Верхняя граница напряжения источника и напряжения рекуперации."},
+    {key="fluctuation_min", label="Минимальный интервал колебаний, с", kind="number", min=0.5, max=180, default=8, decimals=1, help="Минимальное время до выбора новой случайной цели напряжения."},
+    {key="fluctuation_max", label="Максимальный интервал колебаний, с", kind="number", min=0.5, max=180, default=18, decimals=1, help="Максимальное время до выбора новой случайной цели напряжения."},
+    {key="slew_rate", label="Скорость колебаний источника, В/с", kind="number", min=0.1, max=500, default=8, decimals=1, help="Ограничивает скорость перехода к новой цели; нагрузка учитывается отдельно."},
+    {key="ripple", label="Пульсации источника, В", kind="number", min=0, max=30, default=1, decimals=1, help="Амплитуда малых плавных пульсаций внутри заданного диапазона."},
+    {key="resistance", label="Сопротивление фидера, Ом", kind="number", min=0, max=0.2, default=0.003, decimals=3, help="Падение напряжения равно суммарному току фидера, умноженному на это сопротивление."},
+    {key="floor_voltage", label="Минимум под нагрузкой, В", kind="number", min=0, max=1000, default=720, decimals=0, help="Ограничение обычной просадки. Аварийное отключение даёт 0 В; учебная просадка может быть ниже этого порога."},
+    {key="current_limit", label="Длительный допустимый ток, А", kind="number", min=250, max=50000, default=24000, decimals=0, help="Ток выше предела нагревает защиту по квадрату превышения. Рекуперация также учитывается."},
     {key="trip_delay", label="Тепловая выдержка защиты, с", kind="number", min=0.1, max=60, default=8, decimals=1, help="При токе 1,414 от предела холодная защита срабатывает примерно за это время; при большем токе быстрее."},
     {key="reclose_delay", label="Пауза перед повторным включением, с", kind="number", min=1, max=300, default=8, decimals=1, help="После перегрузки питание выключается, затем автоматически пробует восстановиться."},
     {key="recovery_rate", label="Восстановление питания, В/с", kind="number", min=1, max=1000, default=250, decimals=0, help="Ограничивает рост выходного напряжения после просадки, отключения или ручного сброса."},
@@ -87,31 +87,104 @@ end
 
 P.Defaults.train_overrides = {}
 
--- Profiles are overrides, not mutable references to Defaults.
-P.Profiles = {
-    safe = {
-        enabled=true, source_min=775, source_max=800, fluctuation_min=10, fluctuation_max=25,
-        slew_rate=5, ripple=0.5, resistance=0.001, floor_voltage=740, current_limit=30000,
-        trip_delay=8, reclose_delay=8, recovery_rate=250, regen_efficiency=0.65,
-        auxiliary_current=8, protection=true
-    },
-    realistic = {
-        enabled=true, source_min=740, source_max=825, fluctuation_min=3, fluctuation_max=8,
-        slew_rate=22, ripple=2, resistance=0.018, floor_voltage=480, current_limit=12000,
-        trip_delay=3, reclose_delay=10, recovery_rate=120, regen_efficiency=0.65,
-        auxiliary_current=8, protection=true
-    },
-    stress = {
-        enabled=true, source_min=660, source_max=850, fluctuation_min=1, fluctuation_max=4,
-        slew_rate=55, ripple=5, resistance=0.03, floor_voltage=350, current_limit=8000,
-        trip_delay=2, reclose_delay=12, recovery_rate=85, regen_efficiency=0.5,
-        auxiliary_current=12, protection=true
-    }
-}
-P.ProfileLabels = {safe="Стабильный", realistic="Реалистичный", stress="Нагрузочный"}
-
 local function finite(value)
     return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+-- Effective coefficients for the gSLPE gameplay model. The file envelope has a
+-- separate format so older ATG releases can still read the scalar map settings.
+P.EngineSettingsFormat = 1
+P.ConfigRevisionLimit = 2147483647
+P.EngineSchema = {
+    {key="track_resistance", group="Путевые зоны", label="Сопротивление новых отрезков, Ом/км",
+        min=0,max=.2,default=.012,decimals=3,help="Начальное значение для новой зоны по светофорам. Действующие зоны редактируются отдельно."},
+    {key="pickup_window", group="Токосъём", label="Диапазон распределения тока, В",
+        min=5,max=60,default=20,decimals=0,help="В пределах этого перепада тележки могут делить нагрузку вагона."},
+    {key="pickup_response", group="Токосъём", label="Постоянная времени перераспределения, с",
+        min=.25,max=2,default=.45,decimals=2,help="Больше время — плавнее переток нагрузки между доступными тележками. Обрыв контакта действует сразу."},
+    {key="motor_emf", group="Расчёт тяги", label="Доля противо-ЭДС",
+        min=0,max=1,default=.8,decimals=2,help="Доля от 750 В на опорной скорости. Используется для вагонов с расчётным током тяги."},
+    {key="motor_speed", group="Расчёт тяги", label="Опорная скорость, км/ч",
+        min=40,max=180,default=110,decimals=0,help="Скорость, на которой модель достигает заданной доли противо-ЭДС."},
+    {key="cooling_live", group="Тепловая защита", label="Выдержка охлаждения под питанием",
+        min=1,max=12,default=3,decimals=1,help="Множитель тепловой выдержки секции. Рост множителя замедляет остывание при токе ниже уставки."},
+    {key="cooling_open", group="Тепловая защита", label="Выдержка охлаждения при отключении",
+        min=1,max=12,default=2,decimals=1,help="Множитель тепловой выдержки секции после отключения или срабатывания защиты."}
+}
+local engineDescriptors = {}
+P.EngineDefaults = {}
+for _, field in ipairs(P.EngineSchema) do
+    P.EngineDefaults[field.key] = field.default
+    engineDescriptors[field.key] = field
+end
+P.Defaults.gslpe = P.EngineDefaults
+
+function P.ValidateEngineSettings(input, base)
+    if type(input) ~= "table" then return nil, "Ожидалась таблица параметров gSLPE." end
+    local result = {}
+    for key, field in pairs(engineDescriptors) do
+        local value = base and base[key]
+        result[key] = value == nil and field.default or value
+    end
+    for key, value in pairs(input) do
+        local field = engineDescriptors[key]
+        if not field then return nil, "Неизвестный параметр gSLPE." end
+        if not finite(value) or value < field.min or value > field.max then
+            return nil, "Недопустимое значение «"..field.label.."»."
+        end
+        result[key] = value
+    end
+    return result
+end
+
+P.ProfileOrder = {"balanced","arcade","realistic","stress"}
+P.ProfileLabels = {balanced="Баланс",arcade="Аркада",realistic="Реализм",stress="Испытания",custom="Пользовательский"}
+P.Profiles = {
+    arcade = {
+        source_min=775, source_max=800, fluctuation_min=10, fluctuation_max=25,
+        slew_rate=5, ripple=0.5, resistance=0.001, floor_voltage=740, current_limit=30000,
+        trip_delay=8, reclose_delay=8, recovery_rate=250, regen_efficiency=0.65,
+        auxiliary_current=8, protection=true,
+        gslpe=P.ValidateEngineSettings({track_resistance=0})
+    },
+    realistic = {
+        source_min=760, source_max=825, fluctuation_min=5, fluctuation_max=14,
+        slew_rate=14, ripple=1.5, resistance=0.012, floor_voltage=550, current_limit=16000,
+        trip_delay=5, reclose_delay=10, recovery_rate=150, regen_efficiency=0.65,
+        auxiliary_current=8, protection=true,
+        gslpe=P.ValidateEngineSettings({track_resistance=.025,pickup_window=16})
+    },
+    stress = {
+        source_min=660, source_max=850, fluctuation_min=1, fluctuation_max=4,
+        slew_rate=55, ripple=5, resistance=0.03, floor_voltage=350, current_limit=8000,
+        trip_delay=2, reclose_delay=12, recovery_rate=85, regen_efficiency=0.5,
+        auxiliary_current=12, protection=true,
+        gslpe=P.ValidateEngineSettings({track_resistance=.04,pickup_window=16})
+    }
+}
+local balanced = {}
+for key in pairs(P.Profiles.arcade) do balanced[key] = P.Defaults[key] end
+balanced.gslpe = P.ValidateEngineSettings({})
+P.Profiles.balanced = balanced
+P.Profiles.safe = P.Profiles.arcade -- existing console aliases
+P.ProfileLabels.safe = P.ProfileLabels.arcade
+P.LegacyEngineSettings = P.ValidateEngineSettings({track_resistance=0})
+
+function P.MatchProfile(config)
+    local function matches(profile)
+        for key, value in pairs(profile) do
+            if key ~= "gslpe" and config[key] ~= value then return false end
+        end
+        local engine = config.gslpe or P.EngineDefaults
+        for key, value in pairs(profile.gslpe) do
+            if engine[key] ~= value then return false end
+        end
+        return true
+    end
+    for _, id in ipairs(P.ProfileOrder) do
+        if matches(P.Profiles[id]) then return id end
+    end
+    return "custom"
 end
 
 local function clamp(value, lower, upper)
@@ -179,6 +252,7 @@ function P.ValidateConfig(input, base)
     if base ~= nil and type(base) ~= "table" then return nil, "Базовые настройки должны быть таблицей." end
     local result = {}
     for key, value in pairs(P.Defaults) do result[key] = value end
+    result.gslpe = P.ValidateEngineSettings({})
     local function merge(source)
         for key, value in pairs(source) do
             if key == "train_overrides" then
@@ -192,6 +266,10 @@ function P.ValidateConfig(input, base)
                     copied[id] = valid
                 end
                 result[key]=copied
+            elseif key == "gslpe" then
+                local settings, err = P.ValidateEngineSettings(value, result.gslpe)
+                if not settings then return err end
+                result.gslpe = settings
             else
             local field = descriptors[key]
             if not field then return "Неизвестная настройка: " .. tostring(key) end
@@ -259,19 +337,20 @@ function P.ResetState(state, config, now)
     return state
 end
 
-local function heatAfter(heat, ratio, dt, tripDelay)
+local function heatAfter(heat, ratio, dt, tripDelay, cooling)
     local excess = ratio * ratio - 1
-    local rate = excess > 0 and excess or excess / 3
+    local rate = excess > 0 and excess or excess / cooling
     return clamp(heat + rate * dt / tripDelay, 0, 1)
 end
 
 function P.WillTripSection(state, config, current, dt, now)
     if not config.enabled or not config.protection or state.tripped_until > now then return false end
     local heat = state.heat
+    local engine = config.gslpe or P.EngineDefaults
     if state.tripped_until > 0 then
-        heat = clamp(heat - dt / (config.trip_delay * 2), 0, .5)
+        heat = clamp(heat - dt / (config.trip_delay * engine.cooling_open), 0, .5)
     end
-    return heatAfter(heat, math.abs(current) / config.current_limit, dt, config.trip_delay) >= 1
+    return heatAfter(heat, math.abs(current) / config.current_limit, dt, config.trip_delay, engine.cooling_live) >= 1
 end
 
 -- dt: simulation seconds, clamped to [0,1] to bound a server-hitch step.
@@ -319,11 +398,12 @@ function P.Step(state, config, dt, now, current, randomFn, supply)
     end
 
     local transition
+    local engine = c.gslpe or P.EngineDefaults
     if not c.protection then
         if state.tripped_until > 0 then transition = "reclose" end
         state.tripped_until, state.heat = 0, 0
     elseif state.tripped_until > 0 then
-        state.heat = math.max(0, state.heat - dt / (c.trip_delay * 2))
+        state.heat = math.max(0, state.heat - dt / (c.trip_delay * engine.cooling_open))
         if now < state.tripped_until then
             state.voltage, state.current, state.status = 0, 0, "tripped"
             return state
@@ -340,7 +420,7 @@ function P.Step(state, config, dt, now, current, randomFn, supply)
     end
     if event and event.kind == "blackout" then
         state.voltage, state.current, state.status = 0, 0, "blackout"
-        state.heat = math.max(0, state.heat - dt / (c.trip_delay * 2))
+        state.heat = math.max(0, state.heat - dt / (c.trip_delay * engine.cooling_open))
         return state, transition
     end
 
@@ -350,7 +430,7 @@ function P.Step(state, config, dt, now, current, randomFn, supply)
     local acceptedCurrent = draw - acceptedRegen
     local ratio = math.abs(acceptedCurrent) / c.current_limit
     if c.protection then
-        state.heat = heatAfter(state.heat, ratio, dt, c.trip_delay)
+        state.heat = heatAfter(state.heat, ratio, dt, c.trip_delay, engine.cooling_live)
         if state.heat >= 1 then
             state.tripped_until = now + c.reclose_delay
             state.trips = state.trips + 1

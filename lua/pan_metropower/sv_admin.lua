@@ -49,7 +49,7 @@ function P.Snapshot()
     table.sort(trains,function(a,b) return a.id<b.id end)
     local data={protocol=1,config=P.Config,revision=P.Revision,version=P.Version,release_kind=P.ReleaseKind,map=P.Map,
         active=P.Active,reason=P.Reason,sections=sections,trains=trains,events=P.Events,event_revision=P.EventRevision,
-        engine=P.Physics.Name,
+        engine=P.Physics.Name,profile=P.MatchProfile(P.Config),
         ownership=P.GetOwnershipStatus and P.GetOwnershipStatus() or nil,
         train_types=P.TrainTypes,
         totals=P.Totals or {},sample_time=P.SampleTime,estimated=P.EstimatedCount or 0,
@@ -96,9 +96,13 @@ function P.SendSnapshot(ply)
     net.Start("pmp_snapshot") net.WriteString(response) net.Send(ply)
 end
 
-local function saveAndApply(config, ply)
-    local ok, err = P.SaveConfig(config, P.Revision + 1)
-    if not ok then return false, err end
+function P.ApplyConfigPatch(patch, revision, ply)
+    if revision ~= P.Revision then return false,"Настройки изменились. Загрузите сохранённые значения." end
+    if P.Revision >= P.ConfigRevisionLimit then return false,"Исчерпан счётчик ревизий настроек." end
+    local config, err = P.ValidateConfig(patch, P.Config)
+    if not config then return false,err end
+    local ok, saveError = P.SaveConfig(config, P.Revision + 1)
+    if not ok then return false, saveError end
     P.Config, P.Revision = config, P.Revision + 1
     P.SnapshotCache=nil
     P.NextStep=0
@@ -122,16 +126,17 @@ function P.HandleAction(ply, data)
         if data.section == "all" and not P.DispatchCan(ply, "global") then return false, "Нет права на управление всей сетью." end
     end
     if data.action == "configure" or data.action == "profile" then
-        if data.revision ~= P.Revision then return false, "Настройки изменены другим админом. Обновите форму и повторите сохранение." end
         local proposed
         if data.action == "profile" then
             if type(data.name) ~= "string" or not P.Profiles[data.name] then return false, "Неизвестный профиль" end
             proposed = P.Profiles[data.name]
-        else proposed = data.config end
-        if type(proposed) ~= "table" then return false, "Ожидалась таблица настроек" end
-        local config, err = P.ValidateConfig(proposed, P.Config)
-        if not config then return false, err end
-        return saveAndApply(config, ply)
+        else
+            proposed = data.config
+            if type(proposed)=="table" and proposed.gslpe~=nil then
+                return false,"Откройте редактор параметров командой !gslpe_edit."
+            end
+        end
+        return P.ApplyConfigPatch(proposed, data.revision, ply)
     end
     if not P.Active then return false, "Сначала включите контроллер. " .. P.Reason end
     P.SnapshotCache=nil
@@ -249,6 +254,10 @@ addCommand("set", function(ply, _, args)
     commandAction(ply, {action = "configure", revision = P.Revision, config = {[key] = value}})
 end)
 addCommand("profile", function(ply, _, args)
+    if not args[1] and P.IsOperator(ply) then
+        reply(ply, true, "Профиль: "..P.ProfileLabels[P.MatchProfile(P.Config)].." · atg_profile balanced | arcade | realistic | stress")
+        return
+    end
     commandAction(ply, {action = "profile", revision = P.Revision, name = args[1]})
 end)
 addCommand("reset", function(ply, _, args)

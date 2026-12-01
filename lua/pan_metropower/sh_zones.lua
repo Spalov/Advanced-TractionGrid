@@ -107,7 +107,7 @@ function P.ValidatePowerZone(input)
     local allowed={}
     for _,key in ipairs(P.ZoneSettings) do allowed[key]=true end
     if not keys(settings,allowed) then return nil,"Неизвестные настройки зоны." end
-    local config,err=P.ValidateConfig(settings,P.Defaults)
+    local config,err=P.ValidateConfig(settings,P.Profiles.arcade)
     if not config then return nil,err end
     local own={}
     for _,key in ipairs(P.ZoneSettings) do

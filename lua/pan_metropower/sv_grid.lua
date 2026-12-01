@@ -75,22 +75,34 @@ local function decodeConfig(raw)
     -- Train adapter IDs ("717", "540", etc.) are strings, even when numeric-looking.
     local ok,saved=pcall(util.JSONToTable,raw,false,true)
     if not ok or type(saved) ~= "table" or saved.format ~= 1 or type(saved.config) ~= "table" then return nil end
-    local config = P.ValidateConfig(saved.config, P.Defaults)
+    local envelope = saved.gslpe
+    if type(envelope)=="table" and finite(envelope.format) > P.EngineSettingsFormat then return nil,nil,nil,"future" end
+    local settings = P.LegacyEngineSettings
+    if envelope ~= nil then
+        if type(envelope)~="table" or envelope.format~=P.EngineSettingsFormat then return nil end
+        settings = P.ValidateEngineSettings(envelope.settings)
+        if not settings then return nil end
+    end
+    local config = P.ValidateConfig(saved.config, envelope and P.Defaults or P.Profiles.arcade)
     -- Partial legacy files can rely on the old 480 V default floor.
-    if not config then config = P.ValidateConfig(saved.config, legacyFactory) end
+    if not config and not envelope then config = P.ValidateConfig(saved.config, legacyFactory) end
     if not config then return nil end
-    return config, math.floor(clamp(saved.revision or 1, 1, 1000000000)), isUntouchedFactory(saved)
+    config.gslpe = assert(P.ValidateEngineSettings(settings))
+    return config, math.floor(clamp(saved.revision or 1, 1, P.ConfigRevisionLimit)), isUntouchedFactory(saved)
 end
 
 function P.SaveConfig(config, revision)
+    if P.ConfigReadOnly then return false,"Настройки доступны для чтения. Проверьте файлы и перезапустите карту." end
     local persisted = {}
     for key,value in pairs(config) do
-        if key~="rail_ohm_km" and key~="rail_feed_end" then persisted[key]=value end
+        if key~="rail_ohm_km" and key~="rail_feed_end" and key~="gslpe" then persisted[key]=value end
     end
-    local raw = util.TableToJSON({format = 1, revision = revision, config = persisted}, true)
+    local raw = util.TableToJSON({format = 1, revision = revision, config = persisted,
+        gslpe = {format = P.EngineSettingsFormat, settings = config.gslpe or P.EngineDefaults}}, true)
     if not raw or #raw>32768 then return false,"Настройки превышают допустимый размер" end
     local old = file.Read(P.ConfigPath, "DATA")
-    local valid=decodeConfig(old)
+    local valid,_,_,loadError=decodeConfig(old)
+    if loadError=="future" then return false,"Файл создан более новой версией gSLPE." end
     if old and not valid then
         local archive=P.ConfigPath..".invalid.txt"
         file.Write(archive,old)
@@ -107,6 +119,10 @@ function P.SaveConfig(config, revision)
     file.Write(P.ConfigPath, raw)
     if file.Read(P.ConfigPath, "DATA") ~= raw then
         if old then file.Write(P.ConfigPath,old) else file.Delete(P.ConfigPath) end
+        if file.Read(P.ConfigPath,"DATA")~=old then
+            P.ConfigReadOnly=true
+            return false,"Исходные настройки не восстановились. Запись заблокирована до перезапуска карты."
+        end
         return false,"Не удалось записать настройки"
     end
     file.Delete(P.ConfigPath .. ".tmp.json")
@@ -115,17 +131,22 @@ end
 
 do
     local raw = file.Read(P.ConfigPath, "DATA")
-    local config, revision, upgradeFactory = decodeConfig(raw)
+    local config, revision, upgradeFactory, loadError = decodeConfig(raw)
+    P.ConfigReadOnly=loadError=="future"
     local repairPrimary = raw ~= nil and config == nil
     if not config then
-        config, revision, upgradeFactory = decodeConfig(file.Read(P.ConfigPath .. ".backup.json", "DATA"))
-        if config or raw then
+        local backupError
+        config, revision, upgradeFactory, backupError = decodeConfig(file.Read(P.ConfigPath .. ".backup.json", "DATA"))
+        P.ConfigReadOnly=P.ConfigReadOnly or backupError=="future"
+        if P.ConfigReadOnly then
+            P.Log("Настройки созданы более новой версией gSLPE. Запись заблокирована.")
+        elseif config or raw then
             P.Log(config and "Восстановлена резервная копия настроек" or "Файл настроек повреждён; загружены стандартные значения")
         end
     end
     local migrationSaved = false
-    if upgradeFactory then
-        local recommended = P.ValidateConfig({}, P.Defaults)
+    if upgradeFactory and not P.ConfigReadOnly then
+        local recommended = P.ValidateConfig(P.Profiles.arcade)
         local ok, err = P.SaveConfig(recommended, revision + 1)
         if ok then
             config, revision, migrationSaved = recommended, revision + 1, true
@@ -136,7 +157,7 @@ do
     end
     P.Config = config or P.ValidateConfig({}, P.Defaults)
     P.Revision = revision or 1
-    if not migrationSaved and (not raw or not config or repairPrimary) then
+    if not P.ConfigReadOnly and not migrationSaved and (not raw or not config or repairPrimary) then
         local ok, err = P.SaveConfig(P.Config, P.Revision)
         if not ok then P.Log(err) end
     end
@@ -368,6 +389,7 @@ local function updateGrid()
     local railCvar=GetConVar("metrostroi_train_requirethirdrail")
     P.RequireRail=not railCvar or railCvar:GetBool()
     local loads,connected={},{}
+    local engine=P.Config.gslpe or P.EngineDefaults
     P.EnsureSection(nil)
     -- Discovery runs only once per second; pickups register changed feeders
     -- immediately, so this cache never delays a crossing between sections.
@@ -428,7 +450,9 @@ local function updateGrid()
                     compatible=balance.model=="native",model=balance.model,adapter=balance.adapter,
                     mode=balance.mode,mk=balance.mk,estimated_contact=estimatedContact,
                     quality=balance.quality,adapter_status=balance.adapter_status,contacts=contacts,pickupFront=front,pickupRear=rear}
-                E.Distribute(live,highest)
+                local cache=P.TrainCache[train]
+                E.Distribute(live,highest,engine,cache and cache.pickups,dt)
+                if cache then cache.pickups=live end
                 for _,pickup in ipairs(live) do
                     if pickup.weight>0 then
                         local state=P.Sections[pickup.id]

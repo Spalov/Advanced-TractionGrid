@@ -218,7 +218,10 @@ function P.BuildSignalPowerZone(data)
     local old=existing(data.id)
     if data.id~=nil and (not old or not old.track) then return nil,"Выбранный путевой участок уже удалён или изменён." end
     local zone=old and table.Copy(old) or {id=P.NextZoneID,name=data.name,powered=true,settings={}}
-    if not old then for _,key in ipairs(P.ZoneSettings) do zone.settings[key]=P.Config[key] end end
+    if not old then
+        for _,key in ipairs(P.ZoneSettings) do zone.settings[key]=P.Config[key] end
+        zone.settings.rail_ohm_km=(P.Config.gslpe or P.EngineDefaults).track_resistance
+    end
     local _, byName=signalIndex()
     local parts, previews, records={}, {}, {}
     for i=1,count do

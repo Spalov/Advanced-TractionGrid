@@ -9,6 +9,7 @@ if SERVER then
     AddCSLuaFile("pan_metropower/cl_layouts.lua")
     AddCSLuaFile("pan_metropower/cl_track.lua")
     AddCSLuaFile("pan_metropower/cl_dispatch.lua")
+    AddCSLuaFile("pan_metropower/cl_gslpe_edit.lua")
     resource.AddFile("materials/advanced_tractiongrid/logo.png")
 end
 for _,name in ipairs(shared) do include("pan_metropower/"..name) end
@@ -26,6 +27,7 @@ if SERVER then
     include("pan_metropower/sv_supply.lua")
     include("pan_metropower/sv_dispatch.lua")
     include("pan_metropower/sv_admin.lua")
+    include("pan_metropower/sv_gslpe_edit.lua")
     hook.Run("GTPM_RegisterAdapters",PanMetroPower)
     hook.Run("ATG_RegisterAdapters",PanMetroPower)
 else
@@ -33,5 +35,6 @@ else
     include("pan_metropower/cl_track.lua")
     include("pan_metropower/cl_layouts.lua")
     include("pan_metropower/cl_dispatch.lua")
+    include("pan_metropower/cl_gslpe_edit.lua")
     include("pan_metropower/cl_panel.lua")
 end

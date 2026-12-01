@@ -151,7 +151,7 @@ local function NormalizeSnapshot(data)
         return result
     end
     local result = record(data, {
-        revision="i", version="s", engine="s", release_kind="s", map="s", active="b", reason="s", sample_time="n", event_revision="i",
+        revision="i", version="s", engine="s", profile="s", release_kind="s", map="s", active="b", reason="s", sample_time="n", event_revision="i",
         train_page="i", train_pages="i", section_page="i", section_pages="i",
         train_count="i", section_count="i", event_count="i", estimated="i", view_id="i"
     })
@@ -632,39 +632,42 @@ end
 local function BuildSettingsTab(frame, parent)
     local top = Box(parent)
     top:Dock(TOP)
-    top:SetTall(166)
+    top:SetTall(164)
     top:DockMargin(0, 0, 0, 10)
     top:DockPadding(12, 8, 12, 8)
-    local explanation = Label(top, "Диапазон задаёт напряжение источника. Под нагрузкой напряжение на рельсе может опускаться до настроенного нижнего предела.", "PMP.Text", C.muted)
+    local explanation = Label(top, "Выберите профиль сети. Профиль задаёт диапазон напряжения, защиту и базовые параметры gSLPE.", "PMP.Text", C.muted)
     explanation:Dock(TOP)
-    explanation:SetTall(39)
+    explanation:SetTall(30)
     explanation:SetWrap(true)
     local presets = vgui.Create("DPanel", top)
     presets:Dock(TOP)
     presets:SetTall(34)
     presets.Paint = function() end
-    local presetLabel = Label(presets, "Профиль:", "PMP.Text", C.muted)
-    presetLabel:Dock(LEFT)
-    presetLabel:SetWide(82)
-    frame.ProfileButtons = {}
-    local profiles = {
-        {"safe", "Рекомендуемый", "Применить стабильный профиль? Источник 775–800 В, сопротивление 0,001 Ом, обычная просадка ограничена 740 В. Защита от перегрузки остаётся включённой.", C.green},
-        {"realistic", "Реалистичный", "Применить реалистичный профиль сети?", C.blue},
-        {"stress", "Испытательный", "Применить испытательный профиль? Он рассчитан на выраженные колебания и проверки под нагрузкой.", C.amber}
-    }
-    for _, profile in ipairs(profiles) do
-        local key, title, question, color = profile[1], profile[2], profile[3], profile[4]
-        local button = Button(presets, title, function()
-            local suffix = S.dirty and "\nНесохранённый черновик будет заменён после применения." or ""
-            Query(question .. suffix, "Профиль электроснабжения", "Применить", function()
-                Submit({action = "profile", name = key, revision = S.draftRevision})
-            end, "Отмена", function() end)
-        end, color)
-        button:Dock(LEFT)
-        button:SetWide(153)
-        button:DockMargin(0, 0, 8, 0)
-        frame.ProfileButtons[#frame.ProfileButtons + 1] = button
-    end
+    local selected = "balanced"
+    local selector = vgui.Create("DComboBox", presets)
+    selector:Dock(LEFT) selector:SetWide(166) selector:SetFont("PMP.Text")
+    selector:SetSortItems(false)
+    for _, id in ipairs(P.ProfileOrder) do selector:AddChoice(P.ProfileLabels[id],id,id==selected) end
+    selector.OnSelect = function(_,_,_,id) selected = id end
+    local apply = Button(presets, "Применить профиль", function()
+        local id = selected
+        local preset = P.Profiles[id]
+        local summary = string.format("%s · %d–%d В · фидер %.3f Ом · нижний предел %d В.\n"
+            .."Коэффициенты gSLPE загрузятся из этого профиля.",P.ProfileLabels[id],preset.source_min,
+            preset.source_max,preset.resistance,preset.floor_voltage)
+        if S.dirty then summary=summary.."\nНесохранённые правки будут сброшены." end
+        Query(summary, "Профиль электроснабжения", "Применить", function()
+            Submit({action="profile",name=id,revision=S.draftRevision})
+        end, "Отмена", function() end)
+    end, C.green)
+    apply:Dock(LEFT) apply:SetWide(166) apply:DockMargin(8,0,8,0)
+    local engine = Button(presets, "Редактор gSLPE", function()
+        RunConsoleCommand("atg_gslpe_edit")
+    end,C.amber)
+    engine:Dock(LEFT) engine:SetWide(150)
+    frame.ProfileButtons = {selector,apply}
+    frame.CurrentProfile=Label(top,"Профиль сервера · ожидание данных","PMP.Small",C.blue)
+    frame.CurrentProfile:Dock(TOP) frame.CurrentProfile:SetTall(24)
     local ownership=Label(top,"Управление сетью: ожидание данных сервера.","PMP.Small",C.muted)
     ownership:Dock(TOP) ownership:SetTall(42) ownership:SetWrap(true)
     frame.OwnershipStatus=ownership
@@ -882,6 +885,7 @@ local function UpdateView()
         ..(snapshot.active and "Модель питания активна" or "Модель питания отключена")
         ..(snapshot.engine and ("   ·   "..Text(snapshot.engine)) or ""))
     local ownership=snapshot.ownership or {}
+    frame.CurrentProfile:SetText("Профиль сервера · "..(P.ProfileLabels[snapshot.profile or ""] or "нет данных"))
     local details=Text(snapshot.reason)
     if ownership.mode then
         local mode=ownership.mode=="authoritative" and "ATG управляет сетью"

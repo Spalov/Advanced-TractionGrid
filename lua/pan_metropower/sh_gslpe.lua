@@ -29,22 +29,38 @@ end
 -- Effective series DC approximation where no native line current is exposed.
 -- At stall the reference current defines V/R. Speed sets the equivalent
 -- counter-EMF. These coefficients describe gameplay estimates.
-function E.TractionCurrent(voltage, command, speed, referenceCurrent)
-    local emf = E.ReferenceVoltage * .8 * clamp(speed / 110, 0, 1)
+function E.TractionCurrent(voltage, command, speed, referenceCurrent, settings)
+    settings = settings or P.EngineDefaults
+    local emf = E.ReferenceVoltage * settings.motor_emf * clamp(speed / settings.motor_speed, 0, 1)
     return referenceCurrent * command * clamp((voltage - emf) / E.ReferenceVoltage, 0, 1.4)
 end
 
 -- Divide a wagon's injection among live pickups with close voltages.
 -- Each contact contributes at most once. Lower-voltage isolated supplies
 -- cannot sink current through a wagon in this network model.
-function E.Distribute(contacts, highest)
+function E.Distribute(contacts, highest, settings, previous, dt)
+    settings = settings or P.EngineDefaults
     local sum = 0
     for _, contact in ipairs(contacts) do
-        contact.weight = math.max(0, 1 - (highest - contact.voltage) / 20)
+        contact.weight = math.max(0, 1 - (highest - contact.voltage) / settings.pickup_window)
         sum = sum + contact.weight
     end
-    if sum > 0 then
-        for _, contact in ipairs(contacts) do contact.weight = contact.weight / sum end
+    if sum <= 0 then return end
+    for _, contact in ipairs(contacts) do contact.weight = contact.weight / sum end
+
+    -- Reset the history as soon as one of the physical or electrical contacts
+    -- changes. An isolated pickup cannot retain a share through smoothing.
+    if not previous or #previous ~= #contacts then return end
+    for i, contact in ipairs(contacts) do
+        local old = previous[i]
+        if old.bogey ~= contact.bogey or old.id ~= contact.id or old.branch ~= contact.branch
+            or old.cable ~= contact.cable then return end
+    end
+    local elapsed = clamp(dt or 0, 0, .25)
+    local weight = 1 - math.exp(-elapsed / settings.pickup_response)
+    for i, contact in ipairs(contacts) do
+        local old = previous[i].weight
+        contact.weight = old + (contact.weight - old) * weight
     end
 end
 
