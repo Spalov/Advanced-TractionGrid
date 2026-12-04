@@ -1,6 +1,6 @@
 # Advanced TractionGrid for Metrostroi
 
-**ATG 1.8.1 🟠** моделирует тяговое электроснабжение Metrostroi в Garry’s Mod. В версии 1.8 работает движок **gSLPE (gruzin Salix Like Physics Engine)**. Название отсылает к иве: ветви расчётной сети расходятся от ввода, а нагрузка каждого вагона влияет на напряжение вдоль участка.
+**ATG 1.8.2 🔴** моделирует тяговое электроснабжение Metrostroi в Garry’s Mod. В версии 1.8 работает движок **gSLPE (gruzin Salix Like Physics Engine)**. Название отсылает к иве: ветви расчётной сети расходятся от ввода, а нагрузка каждого вагона влияет на напряжение вдоль участка.
 
 [Установка из Мастерской Steam](https://steamcommunity.com/sharedfiles/filedetails/?id=3802158656) · [Пошаговая настройка](docs/setup.md) · [Формулы и архитектура gSLPE](docs/gslpe.md)
 

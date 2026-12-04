@@ -254,7 +254,7 @@ function P.TrainLoad(train, voltage, now)
     cache.mkSignalStart=signalStart
     cache.observed=true
     local mkAge=mk and math.max(0,now-cache.mkStart) or 0
-    local starting=modelCompressor and mkAge<p.mk_tau*5 or mk and s.native_mk_starting==true
+    local starting=modelCompressor and E.CompressorStarting(mkAge,p.mk_tau) or mk and s.native_mk_starting==true
     local native=number(s.native_draw)
     -- An adapter's declared total is authoritative, including zero. Only an
     -- unknown traction-only system may expose a dummy zero under active drive.

@@ -20,9 +20,17 @@ function E.AcceptRegen(draw, offered, efficiency)
     return math.min(draw, offered * efficiency)
 end
 
+function E.CompressorStarting(age, tau)
+    return age < 5 * tau
+end
+
 function E.CompressorCurrent(voltage, start, running, age, tau)
-    -- A reduced first-order electrical load model with I(t) at 750 V.
-    local current = running + (start - running) * math.exp(-age / tau)
+    -- Use the exact nominal current once the transient ends. Running loads
+    -- can be cached, whereas the transient is evaluated every grid step.
+    local current = running
+    if E.CompressorStarting(age, tau) then
+        current = current + (start - running) * math.exp(-math.max(0, age) / tau)
+    end
     return current * clamp(voltage / E.ReferenceVoltage, 0, 1.4)
 end
 

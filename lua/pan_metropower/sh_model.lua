@@ -2,9 +2,9 @@
 -- Lua 5.1 compatible. This file deliberately has no dependency on Garry's Mod.
 PanMetroPower = PanMetroPower or {}
 local P = PanMetroPower
-P.Version = "1.8.1"
+P.Version = "1.8.2"
 P.Title = "ATG (Advanced TractionGrid)"
-P.ReleaseKind = "fix"
+P.ReleaseKind = "critical"
 P.ReleaseKinds = {
     {id="critical",name="Критическое обновление",colorName="Красный",rgb={248,92,100}},
     {id="fix",name="Багфикс",colorName="Оранжевый",rgb={255,146,51}},
