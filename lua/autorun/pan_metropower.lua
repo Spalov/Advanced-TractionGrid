@@ -1,7 +1,7 @@
 -- Advanced TractionGrid for Metrostroi. Legacy namespace and paths are stable APIs.
 PanMetroPower=PanMetroPower or {}
 AdvancedTractionGrid=PanMetroPower
-local shared={"sh_model.lua","sh_gslpe.lua","sh_track.lua","sh_zones.lua","sh_supply.lua","sh_layouts.lua","sh_transfer.lua"}
+local shared={"sh_model.lua","sh_gslpe.lua","sh_track.lua","sh_zones.lua","sh_supply.lua","sh_layouts.lua","sh_transfer.lua","sh_infrastructure.lua"}
 if SERVER then
     for _,name in ipairs(shared) do AddCSLuaFile("pan_metropower/"..name) end
     AddCSLuaFile("pan_metropower/cl_panel.lua")
@@ -10,6 +10,7 @@ if SERVER then
     AddCSLuaFile("pan_metropower/cl_track.lua")
     AddCSLuaFile("pan_metropower/cl_dispatch.lua")
     AddCSLuaFile("pan_metropower/cl_gslpe_edit.lua")
+    AddCSLuaFile("pan_metropower/cl_infrastructure.lua")
     resource.AddFile("materials/advanced_tractiongrid/logo.png")
 end
 for _,name in ipairs(shared) do include("pan_metropower/"..name) end
@@ -28,6 +29,14 @@ if SERVER then
     include("pan_metropower/sv_dispatch.lua")
     include("pan_metropower/sv_admin.lua")
     include("pan_metropower/sv_gslpe_edit.lua")
+    include("pan_metropower/sv_infrastructure_placement.lua")
+    include("pan_metropower/sv_infrastructure.lua")
+    local infrastructure=PanMetroPower.Infrastructure
+    for _,model in ipairs(infrastructure.AssetNames) do resource.AddFile(infrastructure.Assets..model..".mdl") end
+    for _,name in ipairs({"atgis_finish","atgis_sign"}) do
+        resource.AddFile("materials/models/atgis/"..name..".vmt")
+        resource.AddFile("materials/models/atgis/"..name..".vtf")
+    end
     hook.Run("GTPM_RegisterAdapters",PanMetroPower)
     hook.Run("ATG_RegisterAdapters",PanMetroPower)
 else
@@ -36,5 +45,6 @@ else
     include("pan_metropower/cl_layouts.lua")
     include("pan_metropower/cl_dispatch.lua")
     include("pan_metropower/cl_gslpe_edit.lua")
+    include("pan_metropower/cl_infrastructure.lua")
     include("pan_metropower/cl_panel.lua")
 end

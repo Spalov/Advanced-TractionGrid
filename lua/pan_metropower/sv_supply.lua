@@ -246,6 +246,11 @@ function P.DispatchSupplyStatus(zone)
     return target, P.SupplySourceForLink(link, target)
 end
 
+function P.DispatchSupplyTripUntil(source)
+    local state = sourceStates[source]
+    return state and state.tripped_until
+end
+
 function P.DispatchSupplyUnavailable(zone, now)
     if not layout.enabled or not links[zone] then return false end
     local target, source = P.DispatchSupplyStatus(zone)

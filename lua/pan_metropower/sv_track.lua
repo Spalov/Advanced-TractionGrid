@@ -66,6 +66,7 @@ local function at(nodes,x)
         end
     end
 end
+P.PowerTrackPoint=at
 local function geometry(record,low,high)
     local points={at(record.nodes,low)}
     if not points[1] then return end

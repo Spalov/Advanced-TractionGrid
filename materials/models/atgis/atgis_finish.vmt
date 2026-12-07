@@ -1,0 +1,6 @@
+"VertexLitGeneric"
+{
+    "$basetexture" "models/atgis/atgis_finish"
+    "$surfaceprop" "metal"
+    "$model" "1"
+}
