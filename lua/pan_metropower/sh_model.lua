@@ -2,7 +2,7 @@
 -- Lua 5.1 compatible. This file deliberately has no dependency on Garry's Mod.
 PanMetroPower = PanMetroPower or {}
 local P = PanMetroPower
-P.Version = "1.9.0"
+P.Version = "1.9.2"
 P.Title = "ATG (Advanced TractionGrid)"
 P.ReleaseKind = "feature"
 P.ReleaseKinds = {

@@ -48,8 +48,9 @@ function P.Snapshot()
     table.sort(sections,function(a,b) return a.id<b.id end)
     table.sort(trains,function(a,b) return a.id<b.id end)
     local data={protocol=1,config=P.Config,revision=P.Revision,version=P.Version,release_kind=P.ReleaseKind,map=P.Map,
-        active=P.Active,reason=P.Reason,sections=sections,trains=trains,events=P.Events,event_revision=P.EventRevision,
+        active=P.Active and not P.PendingRelease,reason=P.Reason,sections=sections,trains=trains,events=P.Events,event_revision=P.EventRevision,
         engine=P.Physics.Name,profile=P.MatchProfile(P.Config),
+        salix=P.Physics.SalixStatus and P.Physics.SalixStatus(),
         ownership=P.GetOwnershipStatus and P.GetOwnershipStatus() or nil,
         train_types=P.TrainTypes,
         totals=P.Totals or {},sample_time=P.SampleTime,estimated=P.EstimatedCount or 0,
@@ -220,6 +221,10 @@ addCommand("diagnostics", function(ply)
     end
     local state=P.GetOwnershipStatus and P.GetOwnershipStatus() or {}
     output("Версия "..P.Version.." | "..P.Physics.Name.." | "..P.Map.." | "..P.Reason)
+    if P.Physics.SalixStatus then
+        local _, details = P.Physics.DescribeSalix(P.Physics.SalixStatus())
+        for line in details:gmatch("[^\n]+") do output(line) end
+    end
     output("Управление: "..tostring(state.mode or "нет данных").." | замен: "..tostring(state.displaced or 0)
         .." | возвратов управления: "..tostring(state.reclaim_count or 0))
     output("Предыдущая сеть: "..tostring(state.hook_source or "не определена"))

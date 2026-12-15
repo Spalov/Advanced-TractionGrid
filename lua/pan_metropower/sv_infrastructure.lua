@@ -7,10 +7,13 @@ local replyName = "atgis_update"
 util.AddNetworkString("atgis_request")
 util.AddNetworkString(replyName)
 
-local function settings(value)
+local function settings(value, defaultDecorations)
     if type(value) ~= "table" or type(value.enabled) ~= "boolean" or type(value.cables) ~= "boolean"
-        or type(value.lamps) ~= "boolean" or (value.mode ~= "auto" and value.mode ~= "manual") then return end
-    return {enabled = value.enabled, cables = value.cables, lamps = value.lamps, mode = value.mode}
+        or type(value.lamps) ~= "boolean" or (value.mode ~= "auto" and value.mode ~= "manual")
+        or value.decorations ~= nil and type(value.decorations) ~= "boolean" then return end
+    local decorations = value.decorations
+    if decorations == nil then decorations = defaultDecorations ~= false end
+    return {enabled = value.enabled, cables = value.cables, lamps = value.lamps, mode = value.mode, decorations = decorations}
 end
 
 local function record(value)
@@ -85,7 +88,7 @@ for index = 0, 1 do
 end
 readOnly = readOnly and not state or false
 state = state or {format = 1, map = P.Map, revision = 1, records = {},
-    settings = {enabled = true, cables = true, lamps = true, mode = "auto"}}
+    settings = {enabled = true, cables = true, lamps = true, mode = "auto", decorations = true}}
 slot = slot or 1
 
 local function save(config, records)
@@ -102,14 +105,17 @@ local function save(config, records)
     return true, "Настройки инфраструктуры сохранены."
 end
 
-local objects, sites, ordered, results = {}, {}, {}, {}
+local objects, sites, ordered, results, decorations = {}, {}, {}, {}, {}
 local job, topology, topologyRevision = nil, nil, 0
 
 function I.Clear()
     for _, ent in pairs(objects) do
         if IsValid(ent) then ent:Remove() end
     end
-    objects, results, job = {}, {}, nil
+    for _, ent in ipairs(decorations) do
+        if IsValid(ent) then ent:Remove() end
+    end
+    objects, results, decorations, job = {}, {}, {}, nil
 end
 
 local function legacy()
@@ -206,6 +212,10 @@ local function lamp(site)
     return I.Lamps[status] or 0
 end
 
+local function decorate()
+    return state.settings.enabled and state.settings.mode == "auto" and state.settings.decorations
+end
+
 local function rebuild()
     I.Clear()
     if not state.settings.enabled then return end
@@ -229,14 +239,18 @@ local function rebuild()
             numbers[nextNumber], assigned[site.id] = true, nextNumber
         end
     end
-    job = {list = first, numbers = assigned, index = 1, occupied = {}, feeds = {}}
+    job = {list = first, numbers = assigned, index = 1, occupied = {}, feeds = {},
+        decorationIndex = 1, decorationCandidates = decorate() and I.TunnelCandidates() or {}}
 end
 
 local function refresh(force)
     local feeders = legacy()
     local layout, revision = P.DispatchSupplyLayout()
     local function signature()
-        return table.concat({P.ZoneRevision, P.PowerTrackGeometryRevision, revision, unpack(feeders)}, "\n")
+        local paths = Metrostroi and Metrostroi.Paths
+        local hasPaths = type(paths) == "table" and next(paths) ~= nil
+        return table.concat({P.ZoneRevision, P.PowerTrackGeometryRevision, revision,
+            hasPaths and 1 or 0, unpack(feeders)}, "\n")
     end
     local nextTopology = signature()
     if force or topology ~= nextTopology then
@@ -290,23 +304,45 @@ local function spawn(site)
     if site.point then job.feeds[#job.feeds + 1] = site.point end
 end
 
+local function spawnDecoration(candidate)
+    local placement = I.TunnelPlacement(candidate, job.occupied, decorations, job.feeds)
+    if not placement then return end
+    local ent = ents.Create(I.Class)
+    if not IsValid(ent) then return end
+    ent:SetCabinetKind(candidate.kind)
+    ent:SetPos(placement.pos)
+    ent:SetAngles(placement.angle)
+    ent:Spawn()
+    if not IsValid(ent) then return end
+    ent:SetModelScale(I.DecorationScale, 0)
+    decorations[#decorations + 1] = ent
+end
+
 timer.Create("ATGIS.Placement", .05, 0, function()
     if not job then return end
     local deadline = SysTime() + .002
     for _ = 1, 4 do
         local site = job.list[job.index]
-        if not site then job = nil; return end
-        if job.index > 1 and SysTime() >= deadline then return end
-        spawn(site)
-        job.index = job.index + 1
+        if site then
+            spawn(site)
+            job.index = job.index + 1
+        else
+            local candidate = job.decorationCandidates[job.decorationIndex]
+            if not candidate or #decorations >= I.DecorationLimit then job = nil; return end
+            job.decorationIndex = job.decorationIndex + 1
+            spawnDecoration(candidate)
+        end
         if SysTime() >= deadline then return end
     end
 end)
 
 timer.Create("ATGIS.Refresh", 1, 0, function()
     if state.settings.enabled and Metrostroi and Metrostroi.Paths then
-        for _, zone in ipairs(P.PowerZones) do
-            if zone.track then P.PowerTrackIndexStatus(); break end
+        if decorate() then P.PowerTrackIndexStatus()
+        else
+            for _, zone in ipairs(P.PowerZones) do
+                if zone.track then P.PowerTrackIndexStatus(); break end
+            end
         end
     end
     refresh(false)
@@ -334,8 +370,12 @@ function I.Snapshot()
     for id in pairs(state.records) do if not sites[id] then removed[#removed + 1] = id end end
     table.sort(removed)
     for _, id in ipairs(removed) do rows[#rows + 1] = {id = id, label = id, stale = true, removed = true} end
+    local decorationCount = 0
+    for _, ent in ipairs(decorations) do
+        if IsValid(ent) then decorationCount = decorationCount + 1 end
+    end
     return {map = P.Map, revision = state.revision, topology = topologyRevision, read_only = readOnly,
-        settings = state.settings, rows = rows, building = job ~= nil}
+        settings = state.settings, rows = rows, building = job ~= nil, decoration_count = decorationCount}
 end
 
 local function send(ply, kind, payload)
@@ -460,12 +500,13 @@ net.Receive("atgis_request", function(bits, ply)
     local ok, message
     local before = state.settings
     if op == "settings" then
-        local value = settings(data.settings)
+        local value = settings(data.settings, state.settings.decorations)
         if value then ok, message = save(value, state.records) end
     elseif (op == "cabinet" or op == "reset") and I.ValidID(data.id) then
         ok, message = saveCabinet(data)
     end
     if ok and (op ~= "settings" or before.enabled ~= state.settings.enabled
-        or before.mode ~= state.settings.mode or before.cables ~= state.settings.cables) then rebuild() end
+        or before.mode ~= state.settings.mode or before.cables ~= state.settings.cables
+        or before.decorations ~= state.settings.decorations) then rebuild() end
     reply(ok == true, message or "Неверный запрос ATGIS.")
 end)

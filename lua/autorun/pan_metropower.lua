@@ -1,6 +1,8 @@
 -- Advanced TractionGrid for Metrostroi. Legacy namespace and paths are stable APIs.
 PanMetroPower=PanMetroPower or {}
 AdvancedTractionGrid=PanMetroPower
+-- Release the old controller before replacing its Physics table on Lua refresh.
+if SERVER and PanMetroPower.Release and PanMetroPower.Release("Перезагрузка аддона") == false then return end
 local shared={"sh_model.lua","sh_gslpe.lua","sh_track.lua","sh_zones.lua","sh_supply.lua","sh_layouts.lua","sh_transfer.lua","sh_infrastructure.lua"}
 if SERVER then
     for _,name in ipairs(shared) do AddCSLuaFile("pan_metropower/"..name) end
@@ -19,6 +21,7 @@ if SERVER then
     include("pan_metropower/sv_pickups.lua")
     include("pan_metropower/sv_ownership.lua")
     include("pan_metropower/sv_gslpe.lua")
+    include("pan_metropower/sv_salix.lua")
     include("pan_metropower/sv_grid.lua")
     include("pan_metropower/sv_track_index.lua")
     include("pan_metropower/sv_track.lua")
@@ -30,6 +33,7 @@ if SERVER then
     include("pan_metropower/sv_admin.lua")
     include("pan_metropower/sv_gslpe_edit.lua")
     include("pan_metropower/sv_infrastructure_placement.lua")
+    include("pan_metropower/sv_infrastructure_tunnels.lua")
     include("pan_metropower/sv_infrastructure.lua")
     local infrastructure=PanMetroPower.Infrastructure
     for _,model in ipairs(infrastructure.AssetNames) do resource.AddFile(infrastructure.Assets..model..".mdl") end

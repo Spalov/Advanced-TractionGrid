@@ -21,19 +21,24 @@ local function boxOverlaps(a, b)
         and a.min.z < b.max.z and a.max.z > b.min.z
 end
 
-function I.FeedPoint(part, atEnd)
-    local record = P.GetPowerTrackPath(part.path)
-    if not record or record.hash ~= part.path_hash then return end
-    local x = atEnd and part.to or part.from
-    local point = P.PowerTrackPoint(record.nodes, x)
-    local first = P.PowerTrackPoint(record.nodes, math.max(part.from, x - .8))
-    local last = P.PowerTrackPoint(record.nodes, math.min(part.to, x + .8))
+function I.TrackFrame(nodes, x, low, high)
+    local point = P.PowerTrackPoint(nodes, x)
+    local first = P.PowerTrackPoint(nodes, math.max(low, x - .8))
+    local last = P.PowerTrackPoint(nodes, math.min(high, x + .8))
     if not point or not first or not last then return end
     local direction = vector(last) - vector(first)
     direction.z = 0
     if direction:LengthSqr() < 1 then return end
     direction:Normalize()
-    return vector(point), direction, x
+    return vector(point), direction
+end
+
+function I.FeedPoint(part, atEnd)
+    local record = P.GetPowerTrackPath(part.path)
+    if not record or record.hash ~= part.path_hash then return end
+    local x = atEnd and part.to or part.from
+    local point, direction = I.TrackFrame(record.nodes, x, part.from, part.to)
+    return point, direction, x
 end
 
 local function supported(pos, above, below)
@@ -43,7 +48,7 @@ local function supported(pos, above, below)
     end
 end
 
-local function clearOfTracks(pos, radius, height, requirePaths, feedPath, feedMetres)
+local function clearOfTracks(pos, radius, height, requirePaths, feedPath, feedMetres, footprint)
     local segments = P.GetPowerTrackSegments(pos)
     if not segments then return not requirePaths end
     for _, segment in ipairs(segments) do
@@ -58,7 +63,15 @@ local function clearOfTracks(pos, radius, height, requirePaths, feedPath, feedMe
         local contact = feedPath and segment.path == feedPath
             and math.abs(segment.x + segment.span * t - feedMetres) <= 6
         local separation = radius + (contact and 42 or clearance)
-        if rx * rx + ry * ry < separation * separation then
+        local distance2 = rx * rx + ry * ry
+        local outside = distance2 >= separation * separation
+        if not outside and footprint and distance2 > 0 then
+            local distance = math.sqrt(distance2)
+            local reach = math.abs(rx * footprint.front.x + ry * footprint.front.y) * footprint.depth
+                + math.abs(rx * footprint.right.x + ry * footprint.right.y) * footprint.width
+            outside = distance >= clearance + reach / distance
+        end
+        if not outside then
             local spread = length > 0 and separation / math.sqrt(length) or 1
             local z1 = a.z + segment.vz * math.max(0, t - spread)
             local z2 = a.z + segment.vz * math.min(1, t + spread)
@@ -70,32 +83,34 @@ local function clearOfTracks(pos, radius, height, requirePaths, feedPath, feedMe
     return true
 end
 
-local function cabinet(pos, facing, model, reserved, requirePaths, manual)
-    local bottom = supported(pos, manual and 12 or 42, manual and 15 or 112)
-    if not bottom then return nil, "Нет ровного основания под шкафом." end
-    local base = Vector(pos.x, pos.y, bottom + .25)
-    local angle = Angle(0, facing, 0)
+local function cabinetFootprint(model, angle, scale)
     local mins, maxs = I.Bounds(model)
+    mins, maxs = mins * scale, maxs * scale
     local depth = math.max(-mins.x, maxs.x)
     local width = maxs.y
-    if not util.IsInWorld(base) or not util.IsInWorld(base + up * maxs.z) then
-        return nil, "Место за пределами карты."
-    end
-    if not clearOfTracks(base, math.sqrt(depth * depth + width * width), maxs.z, requirePaths) then
-        return nil, "Место попадает в габарит пути или схема пути недоступна."
-    end
-
     local front, right = angle:Forward(), angle:Right()
     local extentX = math.abs(front.x) * depth + math.abs(right.x) * width
     local extentY = math.abs(front.y) * depth + math.abs(right.y) * width
-    local hullMin, hullMax = Vector(-extentX, -extentY, .9), Vector(extentX, extentY, maxs.z)
-    local bounds = {min = base + hullMin, max = base + hullMax}
+    return {front = front, right = right, depth = depth, width = width, height = maxs.z,
+        mins = Vector(-extentX, -extentY, .9), maxs = Vector(extentX, extentY, maxs.z)}
+end
+
+local function checkCabinet(base, angle, shape, reserved, requirePaths, wallMounted)
+    if not util.IsInWorld(base) or not util.IsInWorld(base + up * shape.height) then
+        return nil, "Место за пределами карты."
+    end
+    local radius = math.sqrt(shape.depth ^ 2 + shape.width ^ 2)
+    if not clearOfTracks(base, radius, shape.height, requirePaths, nil, nil, wallMounted and shape) then
+        return nil, "Место попадает в габарит пути или схема пути недоступна."
+    end
+
+    local bounds = {min = base + shape.mins, max = base + shape.maxs}
     for _, other in ipairs(reserved) do
         if boxOverlaps(bounds, other.bounds) or base:DistToSqr(other.pos) < 48 ^ 2 then
             return nil, "Шкаф в этом месте уже есть."
         end
     end
-    local hit = util.TraceHull({start = base, endpos = base, mins = hullMin, maxs = hullMax, mask = MASK_SOLID})
+    local hit = util.TraceHull({start = base, endpos = base, mins = shape.mins, maxs = shape.maxs, mask = MASK_SOLID})
     if hit.Hit or hit.StartSolid or hit.AllSolid then return nil, "Место занято стеной или объектом." end
     for _, ent in ipairs(ents.FindInBox(bounds.min, bounds.max)) do
         local class = ent:GetClass()
@@ -103,14 +118,33 @@ local function cabinet(pos, facing, model, reserved, requirePaths, manual)
             return nil, "Место занято подвижным составом."
         end
     end
+    return {pos = base, angle = angle, bounds = bounds}
+end
+
+local function cabinet(pos, facing, model, reserved, requirePaths, manual)
+    local bottom = supported(pos, manual and 12 or 42, manual and 15 or 112)
+    if not bottom then return nil, "Нет ровного основания под шкафом." end
+    local base = Vector(pos.x, pos.y, bottom + .25)
+    local angle = Angle(0, facing, 0)
+    local shape = cabinetFootprint(model, angle, 1)
+    local placement, issue = checkCabinet(base, angle, shape, reserved, requirePaths)
+    if not placement then return nil, issue end
     for _, x in ipairs({-1, 1}) do
         for _, y in ipairs({-1, 1}) do
-            local foot = base + front * (model.depth / 2 - 2) * x + right * (model.width / 2 - 3) * y
+            local foot = base + shape.front * ((model.depth / 2 - 2) * x) + shape.right * ((model.width / 2 - 3) * y)
             local floor = supported(foot, 3, 3)
             if not floor or math.abs(floor - bottom) > 1.8 then return nil, "Основание шкафа неровное." end
         end
     end
-    return {pos = base, angle = angle, bounds = bounds}
+    return placement
+end
+
+local function besideWall(wall, model)
+    local facing = wall.HitNormal:Angle().y
+    local angle = Angle(0, facing, 0)
+    local shape = cabinetFootprint(model, angle, 1)
+    local gap = math.abs(wall.HitNormal.x) * shape.maxs.x + math.abs(wall.HitNormal.y) * shape.maxs.y + .75
+    return wall.HitPos + wall.HitNormal * gap, facing
 end
 
 local function autoCabinet(site, model, reserved, sides)
@@ -125,16 +159,8 @@ local function autoCabinet(site, model, reserved, sides)
                 endpos = center + lateral * 260 + up * 45, mask = worldMask})
             if wall.Hit and not wall.StartSolid and not wall.HitSky and math.abs(wall.HitNormal.z) < .2
                 and wall.HitNormal:Dot(-lateral) > .8 then
-                local facing = wall.HitNormal:Angle().y
-                -- Keep the rear and the conservative world hull clear of the wall on curves.
-                local ang = Angle(0, facing, 0)
-                local mins, maxs = I.Bounds(model)
-                local depth = math.max(-mins.x, maxs.x)
-                local extX = math.abs(ang:Forward().x) * depth + math.abs(ang:Right().x) * maxs.y
-                local extY = math.abs(ang:Forward().y) * depth + math.abs(ang:Right().y) * maxs.y
-                local gap = math.abs(wall.HitNormal.x) * extX + math.abs(wall.HitNormal.y) * extY + .75
-                local base = wall.HitPos + wall.HitNormal * gap - up * 45
-                local result = cabinet(base, facing, model, reserved, true)
+                local base, facing = besideWall(wall, model)
+                local result = cabinet(base - up * 45, facing, model, reserved, true)
                 if result then return result end
             end
         end
@@ -150,6 +176,76 @@ local function autoCabinet(site, model, reserved, sides)
         end
     end
     return nil, "У ввода нет свободного места вне габарита пути."
+end
+
+local function roof(point)
+    local hit = util.TraceLine({start = point + up * 8, endpos = point + up * 240, mask = worldMask})
+    return hit.HitWorld and not hit.StartSolid and not hit.HitSky and hit.HitNormal.z < -.6
+        and hit.HitPos.z - point.z >= 30
+end
+
+local cabinetNames = {"cabinet", "shkaf", "schrank", "switchgear", "powerbox", "fusebox",
+    "electricalbox", "electro_box", "tonnel_box", "щит"}
+local function nearbyMapCabinet(placement)
+    local margin = Vector(60, 60, 20)
+    for _, ent in ipairs(ents.FindInBox(placement.bounds.min - margin, placement.bounds.max + margin)) do
+        local model = ent:GetModel()
+        local name = type(model) == "string" and model:lower():match("[^/]+$")
+        if name then
+            for _, token in ipairs(cabinetNames) do
+                if name:find(token, 1, true) then return true end
+            end
+        end
+    end
+end
+
+local function reachesWall(pos, shape)
+    local back = pos - shape.front * shape.depth
+    for _, side in ipairs({-1, 1}) do
+        local bracket = back + shape.right * (side * shape.width * .6)
+        for _, height in ipairs({.2, .8}) do
+            local point = bracket + up * (shape.height * height)
+            local hit = util.TraceLine({start = point, endpos = point - shape.front * 8, mask = worldMask})
+            if hit.HitWorld and not hit.StartSolid and not hit.HitSky and hit.HitNormal:Dot(shape.front) > .65 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function tunnelWall(point, lateral, model, reserved)
+    local wall = util.TraceLine({start = point + lateral * 88, endpos = point + lateral * 275, mask = worldMask})
+    if not wall.HitWorld or wall.StartSolid or wall.HitSky or wall.HitNormal:Dot(-lateral) < .8 then return end
+    local angle = Angle(0, wall.HitNormal:Angle().y, 0)
+    local shape = cabinetFootprint(model, angle, I.DecorationScale)
+    shape.mins.z = 0
+    -- Sweep the complete box to the wall at mounting height, including the
+    -- inward slope of an arched tunnel above and below the point probe.
+    local base = point - up * (shape.height * .5)
+    local distance = (wall.HitPos - point):Dot(lateral)
+    local hit = util.TraceHull({start = base + lateral * 65, endpos = base + lateral * distance,
+        mins = shape.mins, maxs = shape.maxs, mask = worldMask})
+    if not hit.HitWorld or hit.StartSolid or hit.HitSky or hit.HitNormal:Dot(-lateral) < .65
+        or (wall.HitPos - hit.HitPos):Dot(lateral) > shape.depth + shape.width + 8 then return end
+    local placement = checkCabinet(hit.HitPos - lateral * .75, angle, shape, reserved, true, true)
+    if not placement then return end
+    local top = placement.pos + up * shape.height
+    local cover = util.TraceLine({start = top + up * .25, endpos = top + up * 240, mask = worldMask})
+    if cover.HitWorld and not cover.StartSolid and not cover.HitSky and cover.HitNormal.z < -.1
+        and reachesWall(placement.pos, shape) and not nearbyMapCabinet(placement) then return placement end
+end
+
+function I.PlaceTunnel(point, direction, model, reserved, firstSide)
+    if not roof(point) or not roof(point - direction * 56) or not roof(point + direction * 56) then return end
+    local normal = Vector(-direction.y, direction.x, 0)
+    for _, side in ipairs({firstSide, -firstSide}) do
+        local lateral = normal * side
+        for _, height in ipairs({-25, 0, 34}) do
+            local placement = tunnelWall(point + up * height, lateral, model, reserved)
+            if placement then return placement end
+        end
+    end
 end
 
 local function nearZone(zone, pos)

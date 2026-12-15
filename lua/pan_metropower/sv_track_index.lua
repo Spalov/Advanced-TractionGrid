@@ -31,7 +31,7 @@ end
 
 local function build(paths)
     local result={root=paths,refs={},counts={},buckets={},queries={},queryOrder={},queryNext=1,
-        snapshots={},checkPath=1,checkNode=1}
+        snapshots={},routes={},checkPath=1,checkNode=1}
     local nodes,refs,pathsCount=0,0,0
     for key,path in pairs(paths)do
         local id=tonumber(key)
@@ -58,6 +58,9 @@ local function build(paths)
             end
             -- A malformed path is isolated; other paths keep their power.
             if valid then
+                if path == (paths[id] or paths[tostring(id)]) then
+                    result.routes[id] = points
+                end
                 for i=1,#points-1 do
                     local a,b=points[i],points[i+1]
                     local vx,vy,vz=b.pos.x-a.pos.x,b.pos.y-a.pos.y,b.pos.z-a.pos.z
@@ -147,6 +150,10 @@ local function ensure()
 end
 function P.PowerTrackIndexStatus()
     local value,err=ensure();return value~=nil,err
+end
+function P.GetPowerTrackRoutes()
+    local value=ensure()
+    return value and value.routes
 end
 function P.GetPowerTrackSegments(pos)
     local value,err=ensure();if not value then return nil,err end

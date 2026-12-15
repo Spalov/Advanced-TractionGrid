@@ -156,6 +156,16 @@ local function NormalizeSnapshot(data)
         train_count="i", section_count="i", event_count="i", estimated="i", view_id="i"
     })
     if not result or result.revision == nil then return nil end
+    if data.salix ~= nil then
+        local info = record(data.salix, {status="s", requested="i", effective="i", runtime="s", version="s",
+            shadow_checks="i", mismatches="i", native_uses="i", fallbacks="i", last_error="s",
+            dc="b", thermal="b", electrothermal="b"})
+        if not info or not info.status or #info.status > 16 or not info.requested or info.requested > 2
+            or (info.effective or 0) > 2 or #(info.version or "") > 32 or #(info.runtime or "") > 16
+            or #(info.last_error or "") > 512 or not info.shadow_checks or not info.mismatches
+            or not info.native_uses or not info.fallbacks then return nil end
+        result.salix = info
+    end
     if data.ownership ~= nil then
         result.ownership=record(data.ownership,{mode="s",displaced="i",reclaim_count="i",feeder_bridge="b",
             bogey_source="s",hook_source="s",last_error="s"})
@@ -632,7 +642,7 @@ end
 local function BuildSettingsTab(frame, parent)
     local top = Box(parent)
     top:Dock(TOP)
-    top:SetTall(204)
+    top:SetTall(212)
     top:DockMargin(0, 0, 0, 10)
     top:DockPadding(12, 8, 12, 8)
     local explanation = Label(top, "Выберите профиль сети. Профиль задаёт диапазон напряжения, защиту и базовые параметры gSLPE.", "PMP.Text", C.muted)
@@ -673,8 +683,50 @@ local function BuildSettingsTab(frame, parent)
     frame.CurrentProfile=Label(top,"Профиль сервера · ожидание данных","PMP.Small",C.blue)
     frame.CurrentProfile:Dock(TOP) frame.CurrentProfile:SetTall(24)
     local ownership=Label(top,"Управление сетью: ожидание данных сервера.","PMP.Small",C.muted)
-    ownership:Dock(TOP) ownership:SetTall(42) ownership:SetWrap(true)
+    ownership:Dock(TOP) ownership:SetTall(36) ownership:SetWrap(true)
+    ownership:SetMouseInputEnabled(true)
     frame.OwnershipStatus=ownership
+    local diagnosticRow = vgui.Create("DPanel", top)
+    diagnosticRow:Dock(TOP)
+    diagnosticRow:SetTall(30)
+    diagnosticRow:SetPaintBackground(false)
+    frame.SalixDetails = Button(diagnosticRow, "Диагностика", function()
+        if not S.snapshot or not S.snapshot.salix then return end
+        if IsValid(frame.SalixWindow) then frame.SalixWindow:MakePopup() return end
+        local window = TrackDialog(vgui.Create("DFrame", frame))
+        frame.SalixWindow = window
+        window:SetTitle("ATG · Диагностика Salix")
+        window:SetSize(math.min(590, frame:GetWide() - 20), 242)
+        window:Center()
+        window:SetSizable(false)
+        window:SetDeleteOnClose(true)
+        window:DockPadding(16, 34, 16, 14)
+        window.Paint = function(_, w, h)
+            draw.RoundedBox(6, 0, 0, w, h, C.line)
+            draw.RoundedBox(6, 1, 1, w-2, h-2, C.panel)
+        end
+        local note = Label(window, "", "PMP.Small", C.muted)
+        note:Dock(BOTTOM)
+        note:SetTall(24)
+        note.Think = function(self)
+            local fresh = IsFresh()
+            if self.Fresh == fresh then return end
+            self.Fresh = fresh
+            self:SetText(fresh and "Данные сервера · настройка в консоли сервера" or "Ожидание свежих данных сервера…")
+            self:SetTextColor(fresh and C.muted or C.amber)
+        end
+        window.Readout = Label(window, frame.SalixStatus:GetTooltip(), "PMP.Text", C.text)
+        window.Readout:SetContentAlignment(7)
+        window.Readout:SetWrap(true)
+        window.Readout:Dock(FILL)
+        window:MakePopup()
+    end, C.blue)
+    frame.SalixDetails:Dock(RIGHT)
+    frame.SalixDetails:SetWide(130)
+    frame.SalixDetails:SetEnabled(false)
+    frame.SalixStatus = Label(diagnosticRow, "Расчёт ветвей · ожидание данных", "PMP.Small", C.muted)
+    frame.SalixStatus:Dock(FILL)
+    frame.SalixStatus:SetMouseInputEnabled(true)
     local bottom = Box(parent)
     bottom:Dock(BOTTOM)
     bottom:SetTall(77)
@@ -885,9 +937,16 @@ local function UpdateView()
         pager.nextPage:SetEnabled(S[kind.."_page"] < pages)
     end
     frame.VersionBadge:SetRelease(snapshot.version,snapshot.release_kind)
+    local engine = snapshot.engine
+    if snapshot.salix then
+        if snapshot.salix.status == "native" then engine = "Salix Electrical"
+        elseif snapshot.salix.status == "shadow" then engine = "Lua + Salix"
+        elseif snapshot.salix.status == "fallback" then engine = "Резервный Lua"
+        elseif snapshot.salix.status == "blocked" then engine = "Salix · сеть недоступна" end
+    end
     frame.Subtitle:SetText("Карта: "..Text(snapshot.map).."   ·   "
         ..(snapshot.active and "Модель питания активна" or "Модель питания отключена")
-        ..(snapshot.engine and ("   ·   "..Text(snapshot.engine)) or ""))
+        ..(engine and ("   ·   "..Text(engine)) or ""))
     local ownership=snapshot.ownership or {}
     frame.CurrentProfile:SetText("Профиль сервера · "..(P.ProfileLabels[snapshot.profile or ""] or "нет данных"))
     local details=Text(snapshot.reason)
@@ -899,6 +958,20 @@ local function UpdateView()
             .."\nПредыдущее питание тележек: "..Text(ownership.bogey_source)
     end
     frame.Subtitle:SetTooltip(details)
+    local info = snapshot.salix
+    frame.SalixDetails:SetEnabled(info ~= nil)
+    if info then
+        local label, diagnostic = P.Physics.DescribeSalix(info)
+        frame.SalixStatus:SetText("Расчёт ветвей · " .. label)
+        frame.SalixStatus:SetTextColor(info.status == "blocked" and C.red or info.last_error and C.amber or C.blue)
+        frame.SalixStatus:SetTooltip(diagnostic)
+        if IsValid(frame.SalixWindow) then frame.SalixWindow.Readout:SetText(diagnostic) end
+        frame.Subtitle:SetTooltip(details .. "\n" .. diagnostic)
+    else
+        if IsValid(frame.SalixWindow) then frame.SalixWindow:Close() end
+        frame.SalixStatus:SetText("Расчёт ветвей · сервер без диагностики Salix")
+        frame.SalixStatus:SetTooltip("")
+    end
     if frame.OwnershipStatus then
         local description=snapshot.active and "Сеть и питание тележек: под управлением ATG." or Text(snapshot.reason)
         if snapshot.active and ownership.feeder_bridge then description=description.." Секции карты подключены." end
@@ -1073,6 +1146,7 @@ local function CreatePanel()
     frame.VersionBadge:Dock(LEFT)
     frame.VersionBadge:DockMargin(0,0,8,0)
     frame.Subtitle = Label(releaseRow, "Подключение к данным сервера…", "PMP.Small", C.muted)
+    frame.Subtitle:SetMouseInputEnabled(true)
     frame.Subtitle:Dock(FILL)
     local footer = vgui.Create("DPanel", frame)
     footer:Dock(BOTTOM)

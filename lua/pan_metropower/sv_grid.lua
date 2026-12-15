@@ -2,7 +2,7 @@ if not SERVER then return end
 local P = PanMetroPower
 local E = P.Physics
 if not P.TrainLoad then include("pan_metropower/sv_trains.lua") end
-if P.Release then P.Release("Перезагрузка аддона") end
+if P.Active and P.Release and P.Release("Перезагрузка аддона") == false then return end
 local HOOK = "Metrostroi_ElectricConsumptionThink"
 P.Active = false
 P.Sections = {}
@@ -283,18 +283,28 @@ local function retireUnusedSections(now, releasing)
 end
 
 function P.Release(reason)
+    if E.StopSalix then
+        local released, issue = E.StopSalix()
+        if not released then
+            -- Keep the previous Think hook suspended until the lease is closed.
+            P.PendingRelease, P.Reason, P.SnapshotCache = reason or "Отключено", issue, nil
+            return false
+        end
+    end
+    P.PendingRelease = nil
     if P.Active then
         retireUnusedSections(CurTime(),true)
         if Metrostroi and Metrostroi.VoltageRestoreTimer == P.ManagedRestoreTimer then
             Metrostroi.VoltageRestoreTimer = P.OriginalRestoreTimer or 0
         end
-        if P.EndOwnership then P.EndOwnership() end
+        if P.EndOwnership then P.EndOwnership(E.GslpeNative and E.GslpeNative.status == "blocked") end
     end
     P.Active = false
     P.BogeySupply=setmetatable({}, {__mode="k"})
     P.Totals=nil
     P.SnapshotCache=nil
     P.Reason = reason or "Отключено"
+    return true
 end
 
 -- Contacts describe the physical connection. Only live sources share demand;
@@ -371,6 +381,18 @@ local function updateGrid()
     if not P.Active then return end
     local now = CurTime()
     if now < (P.NextStep or 0) then return end
+    if P.PendingRelease then
+        P.NextStep = now + 1
+        P.Release(P.PendingRelease)
+        return
+    end
+    if E.PrepareSalix then
+        local ready, issue = E.PrepareSalix()
+        if not ready then
+            P.Release(issue)
+            return
+        end
+    end
     -- Reconcile only electrical ownership at the simulation cadence. Named
     -- hook registration is intercepted immediately; prototype/instance writes
     -- are bounded to this scan without invoking any displaced calculator.
@@ -564,6 +586,10 @@ end
 P.GridController = function()
     local ok, err = xpcall(updateGrid, debug.traceback)
     if not ok then
+        if E.GslpeNative and E.GslpeNative.status == "blocked" then
+            P.Release(E.GslpeNative.last_error)
+            return
+        end
         P.Fault = true
         P.Release("Ошибка контроллера; возвращено предыдущее управление питанием")
         pcall(P.Log,"Контроллер остановлен: " .. tostring(err))
@@ -571,6 +597,7 @@ P.GridController = function()
 end
 
 function P.Acquire()
+    if P.PendingRelease then return false end
     if P.Active then return true end
     if not P.Config.enabled then P.Reason = "Отключено в настройках" return false end
     if P.Fault then return false end
@@ -603,6 +630,13 @@ function P.Acquire()
     if P.SyncZoneSections then P.SyncZoneSections() end
     P.LastStep, P.NextStep = CurTime(), 0
     P.DispatchHold=P.DispatchIsolationIssue and P.DispatchIsolationIssue(CurTime()) or nil
+    if E.PrepareSalix then
+        local ready, issue = E.PrepareSalix()
+        if not ready then
+            P.Reason = issue
+            return false
+        end
+    end
     P.Active = true
     P.Reason = P.DispatchHold or "Управление питанием активно"
     local ok, err = pcall(function()

@@ -291,7 +291,7 @@ function P.MaintainOwnership()
     P.SyncFeederBridge()
 end
 
-function P.EndOwnership()
+function P.EndOwnership(skipCatchUp)
     local epoch = P.Ownership
     if not epoch or not epoch.active then return end
     epoch.active = false
@@ -324,7 +324,7 @@ function P.EndOwnership()
         -- Advance the restored controller's time accumulator once, preserving
         -- energy so the inactive period cannot be charged as one enormous tick.
         local restored = (hook.GetTable().Think or {})[POWER_HOOK]
-        if type(restored) == "function" and restored == epoch.previousHook then
+        if not skipCatchUp and type(restored) == "function" and restored == epoch.previousHook then
             local energy = Metrostroi.TotalkWh
             local ok, err = pcall(restored)
             Metrostroi.TotalkWh = energy

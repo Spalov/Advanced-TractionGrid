@@ -293,12 +293,14 @@ local function apply(snapshot, op, success)
         manager.Power:SetValue(state.settings.enabled and 1 or 0)
         manager.Cables:SetValue(state.settings.cables and 1 or 0)
         manager.Lamps:SetValue(state.settings.lamps and 1 or 0)
+        manager.Decorations:SetValue(state.settings.decorations and 1 or 0)
         manager.Mode:ChooseOptionID(state.settings.mode == "manual" and 2 or 1)
     end
     UI.enabled(manager.SaveSettings, not state.read_only)
     UI.enabled(manager.Rebuild, true)
     UI.text(manager.Message, state.read_only and "Файлы настроек повреждены. Доступен просмотр."
-        or (state.building and "Размещение оборудования…" or state.map .. "  ·  ревизия " .. state.revision))
+        or (state.building and "Размещение оборудования…" or state.map .. "  ·  ревизия " .. state.revision
+            .. "  ·  Декоративных шкафов " .. (state.decoration_count or 0)))
     manager.Poll = state.building and RealTime() + .6 or nil
     updateRows()
     for _, entry in ipairs(state.rows) do
@@ -332,12 +334,14 @@ function P.OpenInfrastructure(parent)
     manager.Power = checkbox(toggles, "Инфраструктура")
     manager.Cables = checkbox(toggles, "Питающие кабели")
     manager.Lamps = checkbox(toggles, "Индикация")
+    manager.Decorations = checkbox(toggles, "Шкафы в тоннелях")
+    manager.Decorations:SetTooltip("Декоративные шкафы в автоматическом режиме размещения.")
     local options = row(settings, 32)
     manager.Mode = combo(options, {{"Автоматически", "auto"}, {"Только вручную", "manual"}})
-    layoutColumns(toggles, {manager.Power, manager.Cables, manager.Lamps})
+    layoutColumns(toggles, {manager.Power, manager.Cables, manager.Lamps, manager.Decorations})
     manager.SaveSettings = UI.button(options, "Сохранить", function()
         request({op = "settings", settings = {enabled = manager.Power:GetChecked(), cables = manager.Cables:GetChecked(),
-            lamps = manager.Lamps:GetChecked(), mode = manager.Mode.ValueID}})
+            lamps = manager.Lamps:GetChecked(), mode = manager.Mode.ValueID, decorations = manager.Decorations:GetChecked()}})
     end, C.green)
     manager.Rebuild = UI.button(options, "Пересоздать", function() request({op = "rebuild"}) end, C.blue)
     manager.Load = UI.button(options, "Обновить", function() request({op = "list"}) end)
