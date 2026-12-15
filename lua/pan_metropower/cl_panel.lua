@@ -695,7 +695,7 @@ local function BuildSettingsTab(frame, parent)
         if IsValid(frame.SalixWindow) then frame.SalixWindow:MakePopup() return end
         local window = TrackDialog(vgui.Create("DFrame", frame))
         frame.SalixWindow = window
-        window:SetTitle("ATG · Диагностика Salix")
+        window:SetTitle("ATG · Диагностика тяговой сети")
         window:SetSize(math.min(590, frame:GetWide() - 20), 242)
         window:Center()
         window:SetSizable(false)
@@ -939,10 +939,10 @@ local function UpdateView()
     frame.VersionBadge:SetRelease(snapshot.version,snapshot.release_kind)
     local engine = snapshot.engine
     if snapshot.salix then
-        if snapshot.salix.status == "native" then engine = "Salix Electrical"
-        elseif snapshot.salix.status == "shadow" then engine = "Lua + Salix"
+        if snapshot.salix.status == "native" then engine = "Закрытый тест"
+        elseif snapshot.salix.status == "shadow" then engine = "Сравнение с Lua"
         elseif snapshot.salix.status == "fallback" then engine = "Резервный Lua"
-        elseif snapshot.salix.status == "blocked" then engine = "Salix · сеть недоступна" end
+        elseif snapshot.salix.status == "blocked" then engine = "Сеть недоступна" end
     end
     frame.Subtitle:SetText("Карта: "..Text(snapshot.map).."   ·   "
         ..(snapshot.active and "Модель питания активна" or "Модель питания отключена")
@@ -969,7 +969,7 @@ local function UpdateView()
         frame.Subtitle:SetTooltip(details .. "\n" .. diagnostic)
     else
         if IsValid(frame.SalixWindow) then frame.SalixWindow:Close() end
-        frame.SalixStatus:SetText("Расчёт ветвей · сервер без диагностики Salix")
+        frame.SalixStatus:SetText("Расчёт ветвей · сервер без диагностики сети")
         frame.SalixStatus:SetTooltip("")
     end
     if frame.OwnershipStatus then

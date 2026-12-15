@@ -1,11 +1,11 @@
--- Salix 0.7 ATG Bridge. The grid negotiates ownership before sampling any section.
+-- ATG Bridge. The grid negotiates ownership before sampling any section.
 -- Validation and shadow comparison follow Bridges/ATG/lua/pan_metropower/gslpe_native.lua.
 if not SERVER then return end
 local P, E = PanMetroPower, PanMetroPower.Physics
 if E.GslpeNative then return end
 
 local mode = GetConVar("atg_gslpe_native") or CreateConVar("atg_gslpe_native", "0", FCVAR_ARCHIVE,
-    "ATG Electrical: 0 Lua, 1 shadow comparison, 2 native Salix", 0, 2)
+    "ATG Electrical: use 0 (Lua) for the public release", 0, 2)
 local reference = E.SolveBranch
 local backend, reserved, attempted
 local stats = {status = "idle", shadow_checks = 0, mismatches = 0, native_uses = 0, fallbacks = 0}
@@ -23,7 +23,7 @@ local function loadBinary()
         if not suffix then return nil, "Платформа не поддерживается" end
         suffix = suffix .. (jit.arch == "x64" and "64" or suffix == "win" and "32" or "")
         if not file.Exists("lua/bin/gmsv_gslpe_atg_" .. suffix .. ".dll", "GAME") then
-            return nil, "Модуль отсутствует в garrysmod/lua/bin"
+            return nil, "Тестовый модуль недоступен. Используется Lua."
         end
         require("gslpe_atg")
     end
@@ -37,7 +37,7 @@ local function setStatus(status, issue)
     if stats.status == status and stats.last_error == issue then return end
     stats.status, stats.last_error = status, issue
     P.SnapshotCache = nil
-    if issue then P.Log("Salix · " .. issue) end
+    if issue then P.Log("ATG · " .. issue) end
 end
 
 -- Do not relay exception traces or paths from third-party hosts to clients.
@@ -45,13 +45,13 @@ local SALIX_NOT_FOUND, SALIX_BUSY, SALIX_INCOMPATIBLE = 2, 3, 11
 local reasons = {
     busy = "сеть уже занята", ["not found"] = "в общем Runtime нет активной Electrical",
     ["incompatible version"] = "несовместимая версия Runtime",
-    host = "хост Salix не подтвердил регистрацию", release = "не удалось освободить сеть"
+    host = "хост не подтвердил регистрацию", release = "не удалось освободить сеть"
 }
 reasons[SALIX_NOT_FOUND] = reasons["not found"]
 reasons[SALIX_BUSY] = reasons.busy
 reasons[SALIX_INCOMPATIBLE] = reasons["incompatible version"]
 local function refused(reason)
-    local issue = "Отказ в управлении сетью · " .. (reasons[reason] or "нет подтверждения от Salix")
+    local issue = "Отказ в управлении сетью · " .. (reasons[reason] or "нет подтверждения от контроллера")
     setStatus("blocked", issue)
     return false, issue
 end
@@ -112,7 +112,7 @@ function E.PrepareSalix()
         if not ok or not module then
             local free, issue = allowLua()
             if not free then attempted = nil return false, issue end
-            setStatus("fallback", ok and message or "Ошибка загрузки модуля Salix")
+            setStatus("fallback", ok and message or "Ошибка загрузки тестового модуля")
             return true
         end
         backend = module
@@ -218,7 +218,7 @@ function E.SolveBranch(nodes, resistance, bus, floor, ceiling, fraction)
         local free, conflict = allowLua()
         if not free then error(conflict) end
         stats.fallbacks = stats.fallbacks + 1
-        setStatus("fallback", "Ошибка расчёта Salix. Повторный поиск через режим 0")
+        setStatus("fallback", "Ошибка тестового расчёта. Повторный поиск через режим 0")
         return reference(nodes, resistance, bus, floor, ceiling, fraction)
     end
     if reserved == 1 then
@@ -226,7 +226,7 @@ function E.SolveBranch(nodes, resistance, bus, floor, ceiling, fraction)
         stats.shadow_checks = stats.shadow_checks + 1
         if not agrees(samples, loss, limited, luaLoss, luaLimited) then
             stats.mismatches = stats.mismatches + 1
-            setStatus("shadow", "Результаты Salix и Lua разошлись")
+            setStatus("shadow", "Результаты тестового расчёта и Lua разошлись")
         end
         return luaLoss, luaLimited
     end

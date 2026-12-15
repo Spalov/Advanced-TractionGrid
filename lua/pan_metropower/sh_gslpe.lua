@@ -5,8 +5,8 @@ local E = {Name = "gSLPE", FullName = "gruzin Salix Like Physics Engine", Refere
 P.Physics = E
 
 local solverLabels = {
-    idle = "Ожидание контроллера", lua = "Lua", shadow = "Lua · сравнение с Salix",
-    native = "Salix Electrical", fallback = "Резервный расчёт Lua", blocked = "Расчёт ATG приостановлен"
+    idle = "Ожидание контроллера", lua = "Lua", shadow = "Lua · сравнение в закрытом тесте",
+    native = "Закрытый тест", fallback = "Резервный расчёт Lua", blocked = "Расчёт ATG приостановлен"
 }
 
 function E.DescribeSalix(info)
@@ -14,10 +14,10 @@ function E.DescribeSalix(info)
     if info.runtime == "shared" then label = label .. " · общий Runtime"
     elseif info.runtime == "embedded" then label = label .. " · ATG Embedded" end
     local details = {
-        "Запрошено   atg_gslpe_native " .. info.requested,
+        "Диагностика электроснабжения ATG",
         "Состояние   " .. label,
         string.format("Теневых сравнений %d · расхождений %d", info.shadow_checks, info.mismatches),
-        string.format("Ветвей на Salix %d · на резервном Lua %d", info.native_uses, info.fallbacks)
+        string.format("Ветвей в тестовом режиме %d · на резервном Lua %d", info.native_uses, info.fallbacks)
     }
     if info.status == "shadow" then
         label = label .. string.format(" · сравнений %d · расхождений %d", info.shadow_checks, info.mismatches)
@@ -29,7 +29,7 @@ function E.DescribeSalix(info)
         if info.dc then modules[#modules + 1] = "Electrical.DC" end
         if info.thermal then modules[#modules + 1] = "Thermal" end
         if info.electrothermal then modules[#modules + 1] = "Electrothermal" end
-        details[#details + 1] = "Мост Salix " .. (info.version or "") .. " · " .. table.concat(modules, ", ")
+        details[#details + 1] = "Закрытый тест · " .. table.concat(modules, ", ")
     end
     if (info.status == "native" and info.native_uses == 0) or (info.status == "shadow" and info.shadow_checks == 0) then
         details[#details + 1] = "Ожидается нагрузка на путевом отрезке с ненулевым сопротивлением."

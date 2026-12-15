@@ -49,7 +49,7 @@ function module.SetMode(mode)
     return true
 end
 function module.GetStatus()
-    return {version="0.7.0-alpha",mode=lease,shared=true,dc=true,thermal=true,electrothermal=true}
+    return {version="test-build",mode=lease,shared=true,dc=true,thermal=true,electrothermal=true}
 end
 function module.SolveBranch(nodes,...)
     nativeCalls=nativeCalls+1
