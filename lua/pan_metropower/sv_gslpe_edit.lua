@@ -37,7 +37,7 @@ end
 function P.OpenEngineEditor(ply)
     if not allowed(ply) then
         if IsValid(ply) and ply:IsPlayer() then
-            ply:ChatPrint("[ATG] Редактор gSLPE доступен администраторам с правом atg.physics.")
+            ply:ChatPrint("[ATG] Редактор сети доступен администраторам с правом atg.physics.")
         end
         return false
     end
@@ -96,7 +96,8 @@ end)
 
 concommand.Add("atg_gslpe_edit", function(ply) P.OpenEngineEditor(ply) end)
 hook.Add("PlayerSay", "ATG_gSLPE_Editor", function(ply, text)
-    if string.Trim(string.lower(text)) == "!gslpe_edit" then
+    local command = string.Trim(string.lower(text))
+    if command == "!atg_edit" or command == "!gslpe_edit" then
         P.OpenEngineEditor(ply)
         return ""
     end

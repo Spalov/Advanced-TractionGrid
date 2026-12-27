@@ -13,4 +13,5 @@ function ENT:SetupDataTables()
     self:NetworkVar("Vector", 0, "CableTerminal")
     self:NetworkVar("Bool", 0, "HasCable")
     self:NetworkVar("Bool", 1, "HasTerminalSupports")
+    self:NetworkVar("Bool", 2, "NightSound")
 end

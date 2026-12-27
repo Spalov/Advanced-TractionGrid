@@ -1,4 +1,4 @@
--- gSLPE integration with ATG's section controller and collector bridge.
+-- Integration with the ATG section controller and collector bridge.
 local P, E = PanMetroPower, PanMetroPower.Physics
 
 function E.VoltageAt(state, branch, metres)

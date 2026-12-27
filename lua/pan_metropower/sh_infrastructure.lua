@@ -23,6 +23,10 @@ I.CableLabels = {
     support = "Кабели выведены на изоляторы у ввода.",
     manual = "Кабели подключены к выбранной клемме."
 }
+I.NightNames = {
+    indicator = "Отказ индикации", contact = "Плохой контакт", heat = "Перегрев фидера",
+    breaker = "Отказ выключателя", cable = "Обрыв кабеля", last = "Последний рейс"
+}
 I.MaxSites = P.TrackTotalLimit + P.ZoneLimit + 25
 I.MaxData = 64000
 I.StatusNames = {

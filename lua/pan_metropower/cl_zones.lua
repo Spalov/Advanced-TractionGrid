@@ -654,7 +654,7 @@ function P.OpenZones()
     end
     fieldRow("Источник",{{"source_min","Минимум источника","В"},{"source_max","Максимум источника","В"}})
     fieldRow("Нагрузка и защита",{{"floor_voltage","Минимум под нагрузкой","В"},{"resistance","Сопротивление","Ом"},{"current_limit","Допустимый ток","А"}})
-    frame.RailFields=fieldRow("gSLPE · Путевые отрезки",{{"rail_ohm_km","Сопротивление цепи","Ом/км"},
+    frame.RailFields=fieldRow("ATG · Путевые отрезки",{{"rail_ohm_km","Сопротивление цепи","Ом/км"},
         {"rail_feed_end","Ввод: 0 — начало, 1 — конец","код"}})
     local bounds=frame.Pages.bounds
     frame.Bounds=label(bounds,"","Small",C.muted);frame.Bounds:Dock(TOP);frame.Bounds:SetTall(23)

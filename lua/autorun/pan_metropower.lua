@@ -21,7 +21,6 @@ if SERVER then
     include("pan_metropower/sv_pickups.lua")
     include("pan_metropower/sv_ownership.lua")
     include("pan_metropower/sv_gslpe.lua")
-    include("pan_metropower/sv_salix.lua")
     include("pan_metropower/sv_grid.lua")
     include("pan_metropower/sv_track_index.lua")
     include("pan_metropower/sv_track.lua")
@@ -35,6 +34,7 @@ if SERVER then
     include("pan_metropower/sv_infrastructure_placement.lua")
     include("pan_metropower/sv_infrastructure_tunnels.lua")
     include("pan_metropower/sv_infrastructure.lua")
+    include("pan_metropower/sv_night.lua")
     local infrastructure=PanMetroPower.Infrastructure
     for _,model in ipairs(infrastructure.AssetNames) do resource.AddFile(infrastructure.Assets..model..".mdl") end
     for _,name in ipairs({"atgis_finish","atgis_sign"}) do

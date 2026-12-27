@@ -2,7 +2,7 @@
 -- Lua 5.1 compatible. This file deliberately has no dependency on Garry's Mod.
 PanMetroPower = PanMetroPower or {}
 local P = PanMetroPower
-P.Version = "1.9.2"
+P.Version = "1.10"
 P.Title = "ATG (Advanced TractionGrid)"
 P.ReleaseKind = "feature"
 P.ReleaseKinds = {
@@ -91,7 +91,7 @@ local function finite(value)
     return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
--- Effective coefficients for the gSLPE gameplay model. The file envelope has a
+-- Effective coefficients for the ATG gameplay model. The file envelope has a
 -- separate format so older ATG releases can still read the scalar map settings.
 P.EngineSettingsFormat = 1
 P.ConfigRevisionLimit = 2147483647
@@ -120,7 +120,7 @@ end
 P.Defaults.gslpe = P.EngineDefaults
 
 function P.ValidateEngineSettings(input, base)
-    if type(input) ~= "table" then return nil, "Ожидалась таблица параметров gSLPE." end
+    if type(input) ~= "table" then return nil, "Ожидалась таблица параметров ATG." end
     local result = {}
     for key, field in pairs(engineDescriptors) do
         local value = base and base[key]
@@ -128,7 +128,7 @@ function P.ValidateEngineSettings(input, base)
     end
     for key, value in pairs(input) do
         local field = engineDescriptors[key]
-        if not field then return nil, "Неизвестный параметр gSLPE." end
+        if not field then return nil, "Неизвестный параметр ATG." end
         if not finite(value) or value < field.min or value > field.max then
             return nil, "Недопустимое значение «"..field.label.."»."
         end

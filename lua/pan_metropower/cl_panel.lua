@@ -151,21 +151,11 @@ local function NormalizeSnapshot(data)
         return result
     end
     local result = record(data, {
-        revision="i", version="s", engine="s", profile="s", release_kind="s", map="s", active="b", reason="s", sample_time="n", event_revision="i",
+        revision="i", version="s", engine="s", night="b", profile="s", release_kind="s", map="s", active="b", reason="s", sample_time="n", event_revision="i",
         train_page="i", train_pages="i", section_page="i", section_pages="i",
         train_count="i", section_count="i", event_count="i", estimated="i", view_id="i"
     })
     if not result or result.revision == nil then return nil end
-    if data.salix ~= nil then
-        local info = record(data.salix, {status="s", requested="i", effective="i", runtime="s", version="s",
-            shadow_checks="i", mismatches="i", native_uses="i", fallbacks="i", last_error="s",
-            dc="b", thermal="b", electrothermal="b"})
-        if not info or not info.status or #info.status > 16 or not info.requested or info.requested > 2
-            or (info.effective or 0) > 2 or #(info.version or "") > 32 or #(info.runtime or "") > 16
-            or #(info.last_error or "") > 512 or not info.shadow_checks or not info.mismatches
-            or not info.native_uses or not info.fallbacks then return nil end
-        result.salix = info
-    end
     if data.ownership ~= nil then
         result.ownership=record(data.ownership,{mode="s",displaced="i",reclaim_count="i",feeder_bridge="b",
             bogey_source="s",hook_source="s",last_error="s"})
@@ -553,7 +543,7 @@ local function BuildLive(frame, parent)
     local note = Label(actions, "Команда действует на выбранные секции.", "PMP.Small", C.muted)
     note:Dock(FILL) note:SetWrap(true)
     frame.ActionButtons = {reset, blackout, dip}
-    local balance = Group(right, "Баланс gSLPE · кВт")
+    local balance = Group(right, "Баланс ATG · кВт")
     balance:Dock(TOP) balance:SetTall(86) balance:DockMargin(0, 0, 0, 10)
     frame.PowerBalance = Label(balance, "Ожидание данных…", "PMP.Small", C.muted)
     frame.PowerBalance:Dock(FILL) frame.PowerBalance:SetWrap(true)
@@ -645,7 +635,7 @@ local function BuildSettingsTab(frame, parent)
     top:SetTall(212)
     top:DockMargin(0, 0, 0, 10)
     top:DockPadding(12, 8, 12, 8)
-    local explanation = Label(top, "Выберите профиль сети. Профиль задаёт диапазон напряжения, защиту и базовые параметры gSLPE.", "PMP.Text", C.muted)
+    local explanation = Label(top, "Выберите профиль сети. Профиль задаёт диапазон напряжения, защиту и базовые параметры ATG.", "PMP.Text", C.muted)
     explanation:Dock(TOP)
     explanation:SetTall(30)
     explanation:SetWrap(true)
@@ -663,7 +653,7 @@ local function BuildSettingsTab(frame, parent)
         local id = selected
         local preset = P.Profiles[id]
         local summary = string.format("%s · %d–%d В · фидер %.3f Ом · нижний предел %d В.\n"
-            .."Коэффициенты gSLPE загрузятся из этого профиля.",P.ProfileLabels[id],preset.source_min,
+            .."Коэффициенты ATG загрузятся из этого профиля.",P.ProfileLabels[id],preset.source_min,
             preset.source_max,preset.resistance,preset.floor_voltage)
         if S.dirty then summary=summary.."\nНесохранённые правки будут сброшены." end
         Query(summary, "Профиль электроснабжения", "Применить", function()
@@ -671,7 +661,7 @@ local function BuildSettingsTab(frame, parent)
         end, "Отмена", function() end)
     end, C.green)
     apply:Dock(LEFT) apply:SetWide(166) apply:DockMargin(8,0,8,0)
-    local engine = Button(presets, "Редактор gSLPE", function()
+    local engine = Button(presets, "Редактор сети", function()
         RunConsoleCommand("atg_gslpe_edit")
     end,C.amber)
     engine:Dock(LEFT) engine:SetWide(150)
@@ -690,11 +680,11 @@ local function BuildSettingsTab(frame, parent)
     diagnosticRow:Dock(TOP)
     diagnosticRow:SetTall(30)
     diagnosticRow:SetPaintBackground(false)
-    frame.SalixDetails = Button(diagnosticRow, "Диагностика", function()
-        if not S.snapshot or not S.snapshot.salix then return end
-        if IsValid(frame.SalixWindow) then frame.SalixWindow:MakePopup() return end
+    frame.GridDetails = Button(diagnosticRow, "Диагностика", function()
+        if not S.snapshot then return end
+        if IsValid(frame.GridWindow) then frame.GridWindow:MakePopup() return end
         local window = TrackDialog(vgui.Create("DFrame", frame))
-        frame.SalixWindow = window
+        frame.GridWindow = window
         window:SetTitle("ATG · Диагностика тяговой сети")
         window:SetSize(math.min(590, frame:GetWide() - 20), 242)
         window:Center()
@@ -712,21 +702,26 @@ local function BuildSettingsTab(frame, parent)
             local fresh = IsFresh()
             if self.Fresh == fresh then return end
             self.Fresh = fresh
-            self:SetText(fresh and "Данные сервера · настройка в консоли сервера" or "Ожидание свежих данных сервера…")
+            self:SetText(fresh and "Данные сервера · atg_diagnostics" or "Ожидание свежих данных сервера…")
             self:SetTextColor(fresh and C.muted or C.amber)
         end
-        window.Readout = Label(window, frame.SalixStatus:GetTooltip(), "PMP.Text", C.text)
+        window.Readout = Label(window, frame.GridStatus:GetTooltip(), "PMP.Text", C.text)
         window.Readout:SetContentAlignment(7)
         window.Readout:SetWrap(true)
         window.Readout:Dock(FILL)
         window:MakePopup()
     end, C.blue)
-    frame.SalixDetails:Dock(RIGHT)
-    frame.SalixDetails:SetWide(130)
-    frame.SalixDetails:SetEnabled(false)
-    frame.SalixStatus = Label(diagnosticRow, "Расчёт ветвей · ожидание данных", "PMP.Small", C.muted)
-    frame.SalixStatus:Dock(FILL)
-    frame.SalixStatus:SetMouseInputEnabled(true)
+    frame.GridDetails:Dock(RIGHT)
+    frame.GridDetails:SetWide(130)
+    frame.GridDetails:SetEnabled(false)
+    frame.NightButton = Button(diagnosticRow, "Ночная смена", function() P.OpenNight() end, C.amber)
+    frame.NightButton:Dock(RIGHT)
+    frame.NightButton:DockMargin(0,0,6,0)
+    frame.NightButton:SetWide(142)
+    frame.NightButton:SetVisible(false)
+    frame.GridStatus = Label(diagnosticRow, "Расчёт ветвей · ожидание данных", "PMP.Small", C.muted)
+    frame.GridStatus:Dock(FILL)
+    frame.GridStatus:SetMouseInputEnabled(true)
     local bottom = Box(parent)
     bottom:Dock(BOTTOM)
     bottom:SetTall(77)
@@ -938,12 +933,6 @@ local function UpdateView()
     end
     frame.VersionBadge:SetRelease(snapshot.version,snapshot.release_kind)
     local engine = snapshot.engine
-    if snapshot.salix then
-        if snapshot.salix.status == "native" then engine = "Закрытый тест"
-        elseif snapshot.salix.status == "shadow" then engine = "Сравнение с Lua"
-        elseif snapshot.salix.status == "fallback" then engine = "Резервный Lua"
-        elseif snapshot.salix.status == "blocked" then engine = "Сеть недоступна" end
-    end
     frame.Subtitle:SetText("Карта: "..Text(snapshot.map).."   ·   "
         ..(snapshot.active and "Модель питания активна" or "Модель питания отключена")
         ..(engine and ("   ·   "..Text(engine)) or ""))
@@ -958,20 +947,14 @@ local function UpdateView()
             .."\nПредыдущее питание тележек: "..Text(ownership.bogey_source)
     end
     frame.Subtitle:SetTooltip(details)
-    local info = snapshot.salix
-    frame.SalixDetails:SetEnabled(info ~= nil)
-    if info then
-        local label, diagnostic = P.Physics.DescribeSalix(info)
-        frame.SalixStatus:SetText("Расчёт ветвей · " .. label)
-        frame.SalixStatus:SetTextColor(info.status == "blocked" and C.red or info.last_error and C.amber or C.blue)
-        frame.SalixStatus:SetTooltip(diagnostic)
-        if IsValid(frame.SalixWindow) then frame.SalixWindow.Readout:SetText(diagnostic) end
-        frame.Subtitle:SetTooltip(details .. "\n" .. diagnostic)
-    else
-        if IsValid(frame.SalixWindow) then frame.SalixWindow:Close() end
-        frame.SalixStatus:SetText("Расчёт ветвей · сервер без диагностики сети")
-        frame.SalixStatus:SetTooltip("")
-    end
+    local label = snapshot.active and "ATG · Lua" or "Расчёт отключён"
+    local diagnostic = label .. "\n" .. details .. "\nНочная смена · " .. (snapshot.night and "включена" or "отключена")
+    frame.GridDetails:SetEnabled(true)
+    frame.GridStatus:SetText(label)
+    frame.GridStatus:SetTextColor(snapshot.active and C.blue or C.amber)
+    frame.GridStatus:SetTooltip(diagnostic)
+    if IsValid(frame.GridWindow) then frame.GridWindow.Readout:SetText(diagnostic) end
+    frame.NightButton:SetVisible(snapshot.night == true)
     if frame.OwnershipStatus then
         local description=snapshot.active and "Сеть и питание тележек: под управлением ATG." or Text(snapshot.reason)
         if snapshot.active and ownership.feeder_bridge then description=description.." Секции карты подключены." end

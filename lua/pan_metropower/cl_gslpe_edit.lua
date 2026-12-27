@@ -34,7 +34,7 @@ local function openEditor(id)
     frame:MakePopup()
     frame.Paint = function(_, w, h)
         draw.RoundedBox(8, 0, 0, w, h, C.bg)
-        draw.SimpleText("ATG  /  Параметры gSLPE", "ATG.Zone.Heading", 16, 17, C.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        draw.SimpleText("ATG  /  Параметры сети", "ATG.Zone.Heading", 16, 17, C.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
     end
 
     frame.Summary = topLabel(frame, "", "Small", C.muted, 22)
@@ -61,7 +61,7 @@ local function openEditor(id)
     frame.SaveButton:Dock(RIGHT)
     frame.SaveButton:SetWide(115)
     local reload = UI.button(controls, "Загрузить сохранённое", function()
-        Derma_Query("Сбросить изменения в форме и загрузить параметры сервера?", "Параметры gSLPE", "Загрузить", function()
+        Derma_Query("Сбросить изменения в форме и загрузить параметры сервера?", "Параметры ATG", "Загрузить", function()
             if not IsValid(frame) then return end
             frame.Pending = RealTime() + 10
             send("reload", id)
@@ -179,8 +179,8 @@ net.Receive(responseName, function(length)
         if IsValid(frame) then frame:Remove() end
         local id = packet.ticket
         ticket = id
-        warning = Derma_Query("Вы открываете параметры расчёта gSLPE. Ошибочные значения могут нарушить питание поездов и стабильность симуляции. Изменения применяются после сохранения.",
-            "Редактор gSLPE", "Открыть редактор", function()
+        warning = Derma_Query("Вы открываете параметры расчёта ATG. Ошибочные значения могут нарушить питание поездов и стабильность симуляции. Изменения применяются после сохранения.",
+            "Редактор сети", "Открыть редактор", function()
                 if ticket == id then send("accept", id) end
             end, "Отмена", function()
                 if ticket == id then send("close", id); ticket = nil end

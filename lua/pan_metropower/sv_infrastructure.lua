@@ -7,13 +7,20 @@ local replyName = "atgis_update"
 util.AddNetworkString("atgis_request")
 util.AddNetworkString(replyName)
 
-local function settings(value, defaultDecorations)
+local function settings(value, previous)
     if type(value) ~= "table" or type(value.enabled) ~= "boolean" or type(value.cables) ~= "boolean"
         or type(value.lamps) ~= "boolean" or (value.mode ~= "auto" and value.mode ~= "manual")
         or value.decorations ~= nil and type(value.decorations) ~= "boolean" then return end
+    if value.night ~= nil and type(value.night) ~= "boolean"
+        or value.random ~= nil and type(value.random) ~= "boolean" then return end
+    local night, random = value.night, value.random
+    if night == nil then night = previous and previous.night end
+    if random == nil then random = previous and previous.random end
+    night = value.enabled and night == true
     local decorations = value.decorations
-    if decorations == nil then decorations = defaultDecorations ~= false end
-    return {enabled = value.enabled, cables = value.cables, lamps = value.lamps, mode = value.mode, decorations = decorations}
+    if decorations == nil then decorations = not previous or previous.decorations ~= false end
+    return {enabled = value.enabled, cables = value.cables, lamps = value.lamps, mode = value.mode, decorations = decorations,
+        night = night, random = night and random == true}
 end
 
 local function record(value)
@@ -88,7 +95,7 @@ for index = 0, 1 do
 end
 readOnly = readOnly and not state or false
 state = state or {format = 1, map = P.Map, revision = 1, records = {},
-    settings = {enabled = true, cables = true, lamps = true, mode = "auto", decorations = true}}
+    settings = {enabled = true, cables = true, lamps = true, mode = "auto", decorations = true, night = false, random = false}}
 slot = slot or 1
 
 local function save(config, records)
@@ -195,7 +202,7 @@ function I.ReadCabinet(id)
     local ent = objects[id]
     if not site or not result or not IsValid(ent) then return end
     local section, status, source, target, protection, untilTime = diagnostics(site)
-    return {id = id, label = site.label, tag = I.Tag(result.number), nominal = ent:GetNominalVoltage(),
+    return {id = id, night = state.settings.night, label = site.label, tag = I.Tag(result.number), nominal = ent:GetNominalVoltage(),
         section = site.section, path = site.part and site.part.path, metres = site.part and
             (site.zone.settings.rail_feed_end == 1 and site.part.to or site.part.from),
         source = source, route = target, status = status, cable = result.placement.cableMode,
@@ -209,7 +216,9 @@ end
 local function lamp(site)
     if not state.settings.lamps then return 0 end
     local _, status = diagnostics(site)
-    return I.Lamps[status] or 0
+    local value = I.Lamps[status] or 0
+    if state.settings.night and P.Night then return P.Night.Lamp(site.id, value) end
+    return value
 end
 
 local function decorate()
@@ -346,10 +355,24 @@ timer.Create("ATGIS.Refresh", 1, 0, function()
         end
     end
     refresh(false)
+    if state.settings.night and P.Night then
+        local ok, issue = pcall(P.Night.Tick)
+        if not ok then
+            P.Night.Cancel("Ошибка сценария")
+            ErrorNoHalt("[ATG] Night shift: "..tostring(issue).."\n")
+        end
+    end
     for id, ent in pairs(objects) do
         if IsValid(ent) then
             local mode = lamp(sites[id])
-            if ent:GetLamp() ~= mode then ent:SetLamp(mode) end
+            if ent:GetLamp() ~= mode then
+                if state.settings.night and (mode == 4 or ent:GetLamp() == 4 or (mode == 0) ~= (ent:GetLamp() == 0)) then
+                    ent:EmitSound("buttons/lightswitch2.wav", 58, 95, .45)
+                end
+                ent:SetLamp(mode)
+            end
+            local sound = state.settings.night and mode > 0 and mode < 3
+            if ent:GetNightSound() ~= sound then ent:SetNightSound(sound) end
         end
     end
 end)
@@ -445,6 +468,32 @@ function I.AimedCabinet(ply)
     return best
 end
 
+function I.NightSettings() return state.settings end
+
+function I.NightSite(id)
+    local result = results[id]
+    return sites[id], objects[id], result and result.number and I.Tag(result.number), job ~= nil
+end
+
+function I.SameNightSite(id, revision, topologyID)
+    return sites[id] ~= nil and state.revision == revision and topologyRevision == topologyID
+end
+
+function I.RandomNightSite()
+    local count, choice = 0, nil
+    for id, ent in pairs(objects) do
+        if IsValid(ent) and sites[id] and sites[id].zone then
+            count = count + 1
+            if math.random(count) == 1 then choice = id end
+        end
+    end
+    return choice
+end
+
+function I.NightNear(ply, id, binding)
+    return sites[id] and sites[id].binding == binding and IsValid(objects[id]) and visible(ply,objects[id])
+end
+
 local function pick(ply, role)
     local start = ply:GetShootPos()
     local trace = util.TraceLine({start = start, endpos = start + ply:GetAimVector() * 680, mask = MASK_SOLID_BRUSHONLY})
@@ -500,10 +549,19 @@ net.Receive("atgis_request", function(bits, ply)
     local ok, message
     local before = state.settings
     if op == "settings" then
-        local value = settings(data.settings, state.settings.decorations)
+        local value = settings(data.settings, state.settings)
+        if value and (value.night and not before.night or value.random and not before.random)
+            and not P.DispatchCan(ply, "training") then
+            reply(false, "Для включения RP нужно право atg.training.")
+            return
+        end
         if value then ok, message = save(value, state.records) end
     elseif (op == "cabinet" or op == "reset") and I.ValidID(data.id) then
         ok, message = saveCabinet(data)
+    end
+    if ok and P.Night then
+        if not state.settings.night then P.Night.Cancel("Режим отключён") end
+        P.SnapshotCache = nil
     end
     if ok and (op ~= "settings" or before.enabled ~= state.settings.enabled
         or before.mode ~= state.settings.mode or before.cables ~= state.settings.cables

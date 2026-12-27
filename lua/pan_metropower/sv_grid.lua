@@ -102,7 +102,7 @@ function P.SaveConfig(config, revision)
     if not raw or #raw>32768 then return false,"Настройки превышают допустимый размер" end
     local old = file.Read(P.ConfigPath, "DATA")
     local valid,_,_,loadError=decodeConfig(old)
-    if loadError=="future" then return false,"Файл создан более новой версией gSLPE." end
+    if loadError=="future" then return false,"Файл создан более новой версией ATG." end
     if old and not valid then
         local archive=P.ConfigPath..".invalid.txt"
         file.Write(archive,old)
@@ -139,7 +139,7 @@ do
         config, revision, upgradeFactory, backupError = decodeConfig(file.Read(P.ConfigPath .. ".backup.json", "DATA"))
         P.ConfigReadOnly=P.ConfigReadOnly or backupError=="future"
         if P.ConfigReadOnly then
-            P.Log("Настройки созданы более новой версией gSLPE. Запись заблокирована.")
+            P.Log("Настройки созданы более новой версией ATG. Запись заблокирована.")
         elseif config or raw then
             P.Log(config and "Восстановлена резервная копия настроек" or "Файл настроек повреждён; загружены стандартные значения")
         end
@@ -283,21 +283,13 @@ local function retireUnusedSections(now, releasing)
 end
 
 function P.Release(reason)
-    if E.StopSalix then
-        local released, issue = E.StopSalix()
-        if not released then
-            -- Keep the previous Think hook suspended until the lease is closed.
-            P.PendingRelease, P.Reason, P.SnapshotCache = reason or "Отключено", issue, nil
-            return false
-        end
-    end
-    P.PendingRelease = nil
+    if P.Night then P.Night.Cancel("Контроллер остановлен") end
     if P.Active then
         retireUnusedSections(CurTime(),true)
         if Metrostroi and Metrostroi.VoltageRestoreTimer == P.ManagedRestoreTimer then
             Metrostroi.VoltageRestoreTimer = P.OriginalRestoreTimer or 0
         end
-        if P.EndOwnership then P.EndOwnership(E.GslpeNative and E.GslpeNative.status == "blocked") end
+        if P.EndOwnership then P.EndOwnership() end
     end
     P.Active = false
     P.BogeySupply=setmetatable({}, {__mode="k"})
@@ -322,7 +314,7 @@ function P.AvailableSections(ids, now)
         local externalTrip = state and ((state.feeder == nil and not state.zone and finite(P.ExternalRestoreUntil)>now)
             or finite(state.bridgeRestoreUntil)>now)
         local dispatchOff = state and state.zone and P.DispatchSupplyUnavailable and P.DispatchSupplyUnavailable(state.zone, now)
-        if state and finite(state.voltage)>0 and not state.bridgeOff and not state.zoneOff and not dispatchOff and not externalTrip and not blackout and not tripped then available[#available + 1] = id end
+        if state and not state.nightOff and finite(state.voltage)>0 and not state.bridgeOff and not state.zoneOff and not dispatchOff and not externalTrip and not blackout and not tripped then available[#available + 1] = id end
     end
     return available
 end
@@ -381,18 +373,6 @@ local function updateGrid()
     if not P.Active then return end
     local now = CurTime()
     if now < (P.NextStep or 0) then return end
-    if P.PendingRelease then
-        P.NextStep = now + 1
-        P.Release(P.PendingRelease)
-        return
-    end
-    if E.PrepareSalix then
-        local ready, issue = E.PrepareSalix()
-        if not ready then
-            P.Release(issue)
-            return
-        end
-    end
     -- Reconcile only electrical ownership at the simulation cadence. Named
     -- hook registration is intercepted immediately; prototype/instance writes
     -- are bounded to this scan without invoking any displaced calculator.
@@ -508,9 +488,9 @@ local function updateGrid()
         local savedEvent = state.event
         local externallyTripped = state.feeder == nil and not state.zone and finite(P.ExternalRestoreUntil)>now or finite(state.bridgeRestoreUntil)>now
         local managed = dispatchSupply and dispatchSupply[state.id]
-        local off = P.ManualOff or P.ExternalOff or P.DispatchHold or state.bridgeOff or state.zoneOff or externallyTripped or managed and managed.off
+        local off = state.nightOff or P.ManualOff or P.ExternalOff or P.DispatchHold or state.bridgeOff or state.zoneOff or externallyTripped or managed and managed.off
         if off then state.event = {kind = "blackout", untilTime = now + 1} end
-        local config = state.zoneConfig or state.bridgeConfig or P.Config
+        local config = state.nightConfig or state.zoneConfig or state.bridgeConfig or P.Config
         local load = loads[state.id]
         local supply = managed or {regen = load and E.AcceptRegen(load.draw,load.regen,config.regen_efficiency) or 0}
         supply.distributed = true
@@ -586,10 +566,6 @@ end
 P.GridController = function()
     local ok, err = xpcall(updateGrid, debug.traceback)
     if not ok then
-        if E.GslpeNative and E.GslpeNative.status == "blocked" then
-            P.Release(E.GslpeNative.last_error)
-            return
-        end
         P.Fault = true
         P.Release("Ошибка контроллера; возвращено предыдущее управление питанием")
         pcall(P.Log,"Контроллер остановлен: " .. tostring(err))
@@ -597,7 +573,6 @@ P.GridController = function()
 end
 
 function P.Acquire()
-    if P.PendingRelease then return false end
     if P.Active then return true end
     if not P.Config.enabled then P.Reason = "Отключено в настройках" return false end
     if P.Fault then return false end
@@ -630,13 +605,6 @@ function P.Acquire()
     if P.SyncZoneSections then P.SyncZoneSections() end
     P.LastStep, P.NextStep = CurTime(), 0
     P.DispatchHold=P.DispatchIsolationIssue and P.DispatchIsolationIssue(CurTime()) or nil
-    if E.PrepareSalix then
-        local ready, issue = E.PrepareSalix()
-        if not ready then
-            P.Reason = issue
-            return false
-        end
-    end
     P.Active = true
     P.Reason = P.DispatchHold or "Управление питанием активно"
     local ok, err = pcall(function()

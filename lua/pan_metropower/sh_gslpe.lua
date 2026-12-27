@@ -1,42 +1,8 @@
--- gSLPE electrical kernel. All distances are metres, currents amperes,
+-- ATG electrical kernel. All distances are metres, currents amperes,
 -- resistance ohms, voltage volts and instantaneous power watts.
 local P = PanMetroPower
-local E = {Name = "gSLPE", FullName = "gruzin Salix Like Physics Engine", ReferenceVoltage = 750}
+local E = {Name = "ATG", FullName = "Advanced TractionGrid", ReferenceVoltage = 750}
 P.Physics = E
-
-local solverLabels = {
-    idle = "Ожидание контроллера", lua = "Lua", shadow = "Lua · сравнение в закрытом тесте",
-    native = "Закрытый тест", fallback = "Резервный расчёт Lua", blocked = "Расчёт ATG приостановлен"
-}
-
-function E.DescribeSalix(info)
-    local label = solverLabels[info.status] or "Нет данных"
-    if info.runtime == "shared" then label = label .. " · общий Runtime"
-    elseif info.runtime == "embedded" then label = label .. " · ATG Embedded" end
-    local details = {
-        "Диагностика электроснабжения ATG",
-        "Состояние   " .. label,
-        string.format("Теневых сравнений %d · расхождений %d", info.shadow_checks, info.mismatches),
-        string.format("Ветвей в тестовом режиме %d · на резервном Lua %d", info.native_uses, info.fallbacks)
-    }
-    if info.status == "shadow" then
-        label = label .. string.format(" · сравнений %d · расхождений %d", info.shadow_checks, info.mismatches)
-    elseif info.status == "native" then
-        label = label .. " · расчётов " .. info.native_uses
-    end
-    if info.runtime then
-        local modules = {"Electrical"}
-        if info.dc then modules[#modules + 1] = "Electrical.DC" end
-        if info.thermal then modules[#modules + 1] = "Thermal" end
-        if info.electrothermal then modules[#modules + 1] = "Electrothermal" end
-        details[#details + 1] = "Закрытый тест · " .. table.concat(modules, ", ")
-    end
-    if (info.status == "native" and info.native_uses == 0) or (info.status == "shadow" and info.shadow_checks == 0) then
-        details[#details + 1] = "Ожидается нагрузка на путевом отрезке с ненулевым сопротивлением."
-    end
-    if info.last_error then details[#details + 1] = info.last_error end
-    return label, table.concat(details, "\n")
-end
 
 local function clamp(value, lower, upper)
     return math.max(lower, math.min(upper, value))

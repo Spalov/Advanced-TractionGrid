@@ -196,7 +196,7 @@ function P.SupplyVoltage(feeder,ent,cable)
 end
 
 function P.SectionSupplyVoltage(state,feeder,branch,metres,now)
-    if state.zoneOff or not state.zone and P.FeederIsOff(feeder) then return 0 end
+    if state.nightOff or state.zoneOff or not state.zone and P.FeederIsOff(feeder) then return 0 end
     if state.zone and P.DispatchSupplyUnavailable and P.DispatchSupplyUnavailable(state.zone, now) then return 0 end
     if state.event and state.event.kind == "blackout" and state.event.untilTime > now then return 0 end
     if P.Config.protection and state.tripped_until > now then return 0 end
@@ -291,7 +291,7 @@ function P.MaintainOwnership()
     P.SyncFeederBridge()
 end
 
-function P.EndOwnership(skipCatchUp)
+function P.EndOwnership()
     local epoch = P.Ownership
     if not epoch or not epoch.active then return end
     epoch.active = false
@@ -324,7 +324,7 @@ function P.EndOwnership(skipCatchUp)
         -- Advance the restored controller's time accumulator once, preserving
         -- energy so the inactive period cannot be charged as one enormous tick.
         local restored = (hook.GetTable().Think or {})[POWER_HOOK]
-        if not skipCatchUp and type(restored) == "function" and restored == epoch.previousHook then
+        if type(restored) == "function" and restored == epoch.previousHook then
             local energy = Metrostroi.TotalkWh
             local ok, err = pcall(restored)
             Metrostroi.TotalkWh = energy

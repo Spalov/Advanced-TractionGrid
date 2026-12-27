@@ -111,7 +111,32 @@ function ENT:Initialize()
     refresh(self)
 end
 
+-- Only audible cabinets enter the list. One short-lived timer also stops
+-- loops after leaving the PVS, where Draw no longer runs.
+local audible = {}
+local function stopHum(ent)
+    if audible[ent] then audible[ent]:Stop(); audible[ent] = nil end
+end
+
+local function startHum(ent)
+    if audible[ent] then return end
+    local hum = CreateSound(ent, "ambient/machines/transformer_loop.wav")
+    if not hum then return end
+    audible[ent] = hum
+    hum:SetSoundLevel(55)
+    hum:PlayEx(.15, 95)
+    if timer.Exists("ATGIS.Hum") then return end
+    timer.Create("ATGIS.Hum", .5, 0, function()
+        for cabinet in pairs(audible) do
+            if not IsValid(cabinet) or cabinet:IsDormant() or not cabinet:GetNightSound()
+                or EyePos():DistToSqr(cabinet:GetPos()) > 420 ^ 2 then stopHum(cabinet) end
+        end
+        if not next(audible) then timer.Remove("ATGIS.Hum") end
+    end)
+end
+
 function ENT:OnRemove()
+    stopHum(self)
     self:ClearCable()
 end
 
@@ -121,6 +146,7 @@ function ENT:Draw()
     if not model then return end
     local eye = EyePos() - self:GetPos()
     local distance = eye:LengthSqr()
+    if distance < 360 ^ 2 and self:GetNightSound() then startHum(self) end
     if distance < 1100 ^ 2 and self:GetHasCable() then
         local terminal = self:GetCableTerminal()
         if not self.CableMesh or self.MeshPoint ~= terminal then
@@ -132,7 +158,9 @@ function ENT:Draw()
         self.CableMesh:Draw()
     end
     if eye:Dot(self:GetForward()) < model.plate[1] or distance > 900 ^ 2 then return end
-    local color = lamps[self:GetLamp()]
+    local mode = self:GetLamp()
+    local color = lamps[mode]
+    if mode == 4 and CurTime() % 1 < .55 then color = lamps[3] end
     if color then
         render.SetMaterial(glow)
         render.DrawSprite(self:LocalToWorld(Vector(unpack(model.lamp))), 5.6, 5.6, color)

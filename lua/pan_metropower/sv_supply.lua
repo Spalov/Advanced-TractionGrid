@@ -266,6 +266,10 @@ function P.DispatchPlanSupplySwitch(zone, target)
     end
     if (breakUntil[zone] or 0) > CurTime() then return nil, "Переключение ещё выполняется." end
     local info = integer(zone, maxRevision) and zoneInfo(zone)
+    if info and P.Night then
+        local issue = P.Night.SwitchIssue(zone, target)
+        if issue then return nil, issue end
+    end
     if not info or not trackUsable(info) then return nil, "Секция отсутствует или привязка пути устарела." end
     if not info.powered and target ~= "off" then return nil, "Секция отключена в редакторе зон." end
     if not layout.enabled or not links[zone] then return nil, "Сначала подключите секцию к схеме." end
@@ -299,6 +303,7 @@ function P.DispatchApplySupplySwitch(zone, target, note, operator)
     local state = P.Sections["zone:" .. zone]
     if state then state.voltage, state.current, state.draw_current, state.regen_current = 0, 0, 0, 0 end
     breakUntil[zone] = CurTime() + 0.5
+    if P.Night then P.Night.Switched(zone, target) end
     return true, "Переключение выполнено."
 end
 
@@ -322,7 +327,7 @@ local function balanceSource(members, dt, now)
                 local regen = member.localOnly and math.min(member.draw, member.regen) or member.regen * fraction
                 local current = member.draw - regen
                 member.mode.regen = regen
-                if P.WillTripSection(member.section, member.section.zoneConfig, current, dt, now) then
+                if P.WillTripSection(member.section, member.section.nightConfig or member.section.zoneConfig, current, dt, now) then
                     member.tripping, excluded = true, true
                 else sourceCurrent = sourceCurrent + current end
             end
@@ -350,7 +355,7 @@ function P.DispatchStepSupply(loads, dt, now, connected)
         local mode = {off = true, regen = 0}
         result[id] = mode
         local event = section and section.event
-        local blocked = not section or section.zoneOff or P.ManualOff or P.ExternalOff or readOnly
+        local blocked = not section or section.nightOff or section.zoneOff or P.ManualOff or P.ExternalOff or readOnly
             or P.DispatchHold or target == "off" or (breakUntil[zone] or 0) > now
             or section.tripped_until > now
             or (event and event.kind == "blackout" and event.untilTime > now)

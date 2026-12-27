@@ -113,6 +113,12 @@ local function showDiagnostic(data)
         diagnostic.Cable = caption(content, "", 26, C.muted)
         diagnostic.Protection = caption(content, "", 39, C.muted)
     end
+    if data.night and not IsValid(diagnostic.Service) then
+        diagnostic.Service = UI.button(diagnostic, "Ночная смена  ·  Открыть заявку", function() P.OpenNight() end, C.amber)
+        diagnostic.Service:Dock(BOTTOM)
+        diagnostic:SetTall(math.min(ScrH()-24,505))
+    end
+    if IsValid(diagnostic.Service) then diagnostic.Service:SetVisible(data.night == true) end
     diagnosticID, nextDiagnostic = data.id, RealTime() + 1
     diagnostic.Data = data
     UI.text(diagnostic.Heading, data.tag .. " · " .. data.label .. "\nНоминал таблички " .. data.nominal .. " В ⎓")
@@ -250,6 +256,7 @@ local function choose(entry)
     manager.Edit:SetVisible(not entry.removed)
     for _, item in ipairs(manager.WriteControls) do UI.enabled(item, not state.read_only) end
     UI.enabled(manager.Reset, not state.read_only and (entry.override ~= nil or entry.stale))
+    UI.enabled(manager.Board, state.settings.night and entry.placed)
     UI.enabled(manager.Inspect, entry.placed)
     showCoordinates()
 end
@@ -290,12 +297,15 @@ local function apply(snapshot, op, success)
     local stable = state and snapshot.revision == state.revision and snapshot.topology == state.topology
     state = snapshot
     if not stable then
+        manager.Night:SetValue(state.settings.night and 1 or 0)
+        manager.Random:SetValue(state.settings.random and 1 or 0)
         manager.Power:SetValue(state.settings.enabled and 1 or 0)
         manager.Cables:SetValue(state.settings.cables and 1 or 0)
         manager.Lamps:SetValue(state.settings.lamps and 1 or 0)
         manager.Decorations:SetValue(state.settings.decorations and 1 or 0)
         manager.Mode:ChooseOptionID(state.settings.mode == "manual" and 2 or 1)
     end
+    UI.enabled(manager.Board, false)
     UI.enabled(manager.SaveSettings, not state.read_only)
     UI.enabled(manager.Rebuild, true)
     UI.text(manager.Message, state.read_only and "Файлы настроек повреждены. Доступен просмотр."
@@ -307,11 +317,15 @@ local function apply(snapshot, op, success)
         if entry.id == selected then
             if not stable or success and op == "cabinet" then choose(entry)
             else
+                UI.enabled(manager.Board, state.settings.night and entry.placed)
                 UI.enabled(manager.Inspect, entry.placed)
                 UI.text(manager.DetailStatus, placementStatus(entry))
             end
             return
         end
+    end
+    for _, entry in ipairs(state.rows) do
+        if entry.placed then choose(entry); return end
     end
     choose(state.rows[1])
 end
@@ -329,19 +343,34 @@ function P.OpenInfrastructure(parent)
     local settings = UI.box(manager)
     settings:Dock(TOP)
     settings:DockPadding(10, 5, 10, 5)
-    settings:SetTall(113)
+    settings:SetTall(147)
     local toggles = row(settings, 32)
     manager.Power = checkbox(toggles, "Инфраструктура")
     manager.Cables = checkbox(toggles, "Питающие кабели")
     manager.Lamps = checkbox(toggles, "Индикация")
     manager.Decorations = checkbox(toggles, "Шкафы в тоннелях")
     manager.Decorations:SetTooltip("Декоративные шкафы в автоматическом режиме размещения.")
+    local rp = row(settings, 34)
+    manager.Night = checkbox(rp, "Ночная смена · RP")
+    manager.Night:SetTooltip("Включает заявки для рабочих шкафов на этой карте. При отключении активное задание завершится.")
+    manager.Random = checkbox(rp, "Случайные заявки")
+    manager.Random:SetTooltip("Раз в 20–40 минут при наличии электромеханика. Без случайных отключений.")
+    manager.Board = UI.button(rp, "Заявка на выбранный ввод", function() P.OpenNight(selected) end, C.amber)
+    layoutColumns(rp, {manager.Night, manager.Random, manager.Board})
+    manager.Board:SetTooltip("Сохраните режим RP и выберите ввод с установленным шкафом.")
+    UI.enabled(manager.Board, false)
+    rp.Think = function()
+        local allow = manager.Power:GetChecked()
+        UI.enabled(manager.Night,allow)
+        UI.enabled(manager.Random,allow and manager.Night:GetChecked())
+    end
     local options = row(settings, 32)
     manager.Mode = combo(options, {{"Автоматически", "auto"}, {"Только вручную", "manual"}})
     layoutColumns(toggles, {manager.Power, manager.Cables, manager.Lamps, manager.Decorations})
     manager.SaveSettings = UI.button(options, "Сохранить", function()
         request({op = "settings", settings = {enabled = manager.Power:GetChecked(), cables = manager.Cables:GetChecked(),
-            lamps = manager.Lamps:GetChecked(), mode = manager.Mode.ValueID, decorations = manager.Decorations:GetChecked()}})
+            lamps = manager.Lamps:GetChecked(), mode = manager.Mode.ValueID, decorations = manager.Decorations:GetChecked(),
+            night = manager.Night:GetChecked(), random = manager.Random:GetChecked()}})
     end, C.green)
     manager.Rebuild = UI.button(options, "Пересоздать", function() request({op = "rebuild"}) end, C.blue)
     manager.Load = UI.button(options, "Обновить", function() request({op = "list"}) end)
@@ -475,5 +504,212 @@ timer.Create("ATGIS.Interface", .25, 0, function()
     elseif diagnosticID and time >= (nextDiagnostic or 0) and not pending then
         nextDiagnostic = time + 1
         send({op = "diagnostic", id = diagnosticID})
+    end
+end)
+
+-- One task card, shared by the operator and field worker. Poll only while
+-- the card is open or a worker has a waypoint. No idle HUD rendering.
+local board, waypoint, lastRequest, nextPoll, queued
+local descriptions = {
+    indicator = "Погаснет только лампа выбранного шкафа. Питание останется штатным.",
+    contact = "Сопротивление фидера секции увеличится на 0,012 Ом. Под нагрузкой возможна просадка.",
+    heat = "Предел тока секции снизится до 55 %. При перегрузке может сработать защита.",
+    breaker = "Секция отключится. Дистанционное включение будет заблокировано до ремонта.",
+    cable = "Секция останется без питания до устранения обрыва.",
+    last = "Основной ввод отключится. Переведите секцию на резерв и проведите по ней поезд."
+}
+local function nightRequest(data)
+    local now = RealTime()
+    if lastRequest and now-lastRequest < .32 then
+        if not queued and (data.op ~= "view" or data.open) then
+            queued = true
+            timer.Simple(.34,function() queued = nil; nightRequest(data) end)
+        end
+        return
+    end
+    lastRequest, nextPoll = now, now+1.5
+    net.Start("atg_night")
+    net.WriteString(util.TableToJSON(data))
+    net.SendToServer()
+end
+
+local function drawMarker()
+    if not waypoint or RealTime()>waypoint.untilTime then
+        hook.Remove("HUDPaint","ATG.Night")
+        waypoint = nil
+        return
+    end
+    local point = waypoint.pos:ToScreen()
+    if not point.visible then return end
+    local distance = EyePos():Distance(waypoint.pos)
+    local title = waypoint.tag .. (distance < I.UseRange and "  ·  E" or string.format("  ·  %.0f м",distance*.01905))
+    draw.SimpleTextOutlined(title, "ATG.Zone.Text", math.Clamp(point.x,95,ScrW()-95),
+        math.Clamp(point.y,24,ScrH()-24), C.amber, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1, C.bg)
+end
+
+local function setNightData(data)
+    if data.message then note(data.message,false) end
+    if data.target and data.mine then
+        local pos = data.target
+        waypoint = {pos=Vector(pos.x,pos.y,pos.z+82),tag=data.tag,untilTime=RealTime()+7}
+        hook.Add("HUDPaint","ATG.Night",drawMarker)
+    else
+        waypoint = nil
+        hook.Remove("HUDPaint","ATG.Night")
+    end
+    if not data.enabled or data.service == nil then
+        if IsValid(board) then board:Remove() end
+        if data.open then note(data.enabled and "Нет доступа к смене." or "Ночная смена отключена.",false) end
+        return
+    end
+    if not IsValid(board) then return end
+    board.Info, board.Received = data, RealTime()
+    local active = data.token ~= nil
+    local site = board.Site
+    local last = data.kind == "last"
+    local canStart = not active and data.lead and site and site.placed
+    local title, step, action, op
+    if active then
+        title = string.format("%s  ·  %s  ·  %d:%02d",data.tag,I.NightNames[data.kind],math.floor(data.left/60),data.left%60)
+        if last then
+            step = data.reserve and data.voltage <= 0 and "Резерв выбран. Дождитесь подачи напряжения и проверьте защиту секции."
+                or data.reserve and "Резерв подключён. Проведите поезд по секции. После рейса проверьте положение ввода."
+                or "Основной ввод отключён. Примите смену и переключите секцию на резерв через схему питания."
+        elseif data.mine then
+            if data.action then
+                step = string.format("%s · %.0f с. Оставайтесь у шкафа.", data.checked and "Ремонт" or "Диагностика", math.ceil(data.remaining))
+            elseif data.near then
+                step = data.checked and "Неисправность подтверждена. Выполните игровой ремонт." or "Вы у нужного шкафа. Начните диагностику."
+                action, op = data.checked and "Устранить · 7 с" or "Проверить · 3 с", data.checked and "repair" or "inspect"
+            else step = "Следуйте к метке шкафа. Нажмите E у ввода и откройте заявку." end
+        elseif data.worker then step = "Электромеханик · "..data.worker
+        else
+            step = "Ожидается электромеханик. После принятия заявки появится метка шкафа."
+            if data.service then action,op = "Взять заявку","take" end
+        end
+    elseif canStart then
+        title = I.Tag(site.number).."  ·  Новая заявка"
+        step = descriptions[board.Kind.ValueID]
+        action,op = "Запустить","start"
+    else
+        title = "Активных заявок нет"
+        step = data.lead and "Выберите установленный ввод в разделе «Инфраструктура» и нажмите «Заявка на выбранный ввод»."
+            or "При поступлении заявки вы получите сообщение в чате."
+    end
+    UI.text(board.Title,title)
+    UI.text(board.Place,active and (data.voltage.." В  ·  "..data.label) or canStart and site.label or "Ночная смена · "..game.GetMap())
+    UI.text(board.Step,step)
+    UI.text(board.Report,data.report or (last and "После перевода на резерв положение ввода сохраняется." or "Заявка действует 10 минут. Завершённая заявка появится здесь."))
+    board.Kind:SetVisible(canStart and true or false)
+    board.Progress:SetVisible(active)
+    board.Progress.Steps = last and {"Основной ввод","Резерв","Проезд"} or {"Заявка","Диагностика","Ремонт"}
+    board.Progress.Index = last and (data.reserve and 3 or 2) or (data.checked and 3 or data.worker and 2 or 1)
+    board.Progress:GetParent():InvalidateLayout()
+    board.Op = op
+    UI.text(board.Action,action or "Обновить")
+    board.Leave:SetVisible(data.mine == true)
+    board.Cancel:SetVisible(active and data.lead)
+    board.Dispatch:SetVisible(last and data.dispatch == true)
+    board.Pick:SetVisible(not active and data.lead and not canStart)
+    board.Bar:InvalidateLayout(true)
+end
+
+function P.OpenNight(id, fromServer)
+    if IsValid(board) then board:MakePopup() else
+        board = frame("ATG  /  Ночная смена",548,366)
+        P.NightFrame = board
+        local body = vgui.Create("DScrollPanel",board)
+        body:Dock(FILL)
+        UI.styleScroll(body)
+        local panel = body:GetCanvas()
+        board.Title = caption(panel,"Получаем данные сервера…",34,C.amber)
+        board.Place = caption(panel,"",37,C.text)
+        local choices = {}
+        for _, k in ipairs({"indicator","contact","heat","breaker","cable","last"}) do
+            choices[#choices+1]={I.NightNames[k],k}
+        end
+        board.Kind = combo(panel,choices)
+        board.Kind:Dock(TOP)
+        board.Kind:SetTall(32)
+        board.Kind:ChooseOptionID(1)
+        board.Kind:SetVisible(false)
+        board.Progress = row(panel,32)
+        board.Progress:SetVisible(false)
+        board.Progress.Paint = function(self,w,h)
+            local info = board.Info
+            for i,title in ipairs(self.Steps) do
+                local x, wide = math.floor((i-1)*w/3), math.floor(w/3)-5
+                local color = i < self.Index and C.green or i == self.Index and C.blue or C.muted
+                draw.RoundedBox(3,x,0,wide,h,C.panel)
+                draw.SimpleText(title, "ATG.Zone.Text", x+wide/2, h/2-1, color, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                if i==self.Index and info.action then
+                    local length = info.checked and 7 or 3
+                    local fraction = 1 - math.max(0,info.remaining - RealTime() + board.Received)/length
+                    wide = wide * math.Clamp(fraction,0,1)
+                end
+                surface.SetDrawColor(color)
+                surface.DrawRect(x,h-3,wide,3)
+            end
+        end
+        board.Step = caption(panel,"",66,C.text)
+        board.Kind.OnSelect = function(self,_,_,value)
+            self.ValueID = value
+            UI.text(board.Step,descriptions[value])
+        end
+        board.Bar = row(panel,36)
+        board.Action = UI.button(board.Bar,"Обновить",function()
+            local info,op = board.Info,board.Op
+            if not info then return end
+            if op == "start" then
+                local kind = board.Kind.ValueID
+                local requestData = {op=op,kind=kind,id=board.Site.id,serial=info.serial,revision=board.Revision,topology=board.Topology}
+                Derma_Query(board.Site.label.."\n"..descriptions[kind],"Запустить сценарий?",
+                    "Запустить",function() nightRequest(requestData) end,"Назад")
+            else nightRequest({op=op or "view",token=info.token}) end
+        end,C.green,true)
+        board.Leave = UI.button(board.Bar,"Передать",function() nightRequest({op="leave",token=board.Info.token}) end,C.amber)
+        board.Cancel = UI.button(board.Bar,"Отменить",function()
+            local token=board.Info.token
+            Derma_Query("Завершить заявку? Положение переключателей сохранится.","Ночная смена",
+                "Завершить",function() nightRequest({op="cancel",token=token}) end,"Назад")
+        end,C.red)
+        board.Dispatch = UI.button(board.Bar,"Схема питания",function() P.OpenDispatch() end,C.blue)
+        board.Pick = UI.button(board.Bar,"Выбрать ввод",function() board:Remove(); P.OpenInfrastructure() end,C.blue)
+        local buttons={board.Action,board.Leave,board.Cancel,board.Dispatch,board.Pick}
+        for i=2,#buttons do buttons[i]:SetVisible(false) end
+        board.Bar.PerformLayout=function(_,w,h)
+            local count,x=0,0
+            for _,btn in ipairs(buttons) do if btn:IsVisible() then count=count+1 end end
+            local width=math.floor((w+6)/math.max(1,count))
+            for _,btn in ipairs(buttons) do
+                if btn:IsVisible() then btn:SetPos(x,0);btn:SetSize(width-6,h);x=x+width end
+            end
+        end
+        board.Report = caption(panel,"",66)
+    end
+    if id and state then
+        board.Site = nil
+        for _, entry in ipairs(state.rows) do if entry.id == id then board.Site=entry;break end end
+        board.Revision,board.Topology=state.revision,state.topology
+    end
+    nextPoll = RealTime()+.4
+    if not fromServer then nightRequest({op="view",open=true}) end
+end
+
+concommand.Add("atg_night",function() P.OpenNight() end)
+net.Receive("atg_night",function()
+    local data=util.JSONToTable(net.ReadString(),false,true)
+    if type(data)~="table" then return end
+    if data.open and data.enabled and data.service~=nil and not IsValid(board) then
+        P.OpenNight(nil,true)
+    end
+    setNightData(data)
+    if IsValid(board) or waypoint then
+        nextPoll=RealTime()+1.5
+        if timer.Exists("ATG.Night.Poll") then return end
+        timer.Create("ATG.Night.Poll",.4,0,function()
+            if not IsValid(board) and not waypoint then timer.Remove("ATG.Night.Poll");return end
+            if RealTime() >= nextPoll then nightRequest({op="view"}) end
+        end)
     end
 end)
